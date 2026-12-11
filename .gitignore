@@ -1,0 +1,14 @@
+# Secrets (never push your API key!)
+.env
+
+# Python
+venv/
+__pycache__/
+actions.log
+
+# Node / React
+node_modules/
+dist/
+
+# OS / editor
+.DS_Store
