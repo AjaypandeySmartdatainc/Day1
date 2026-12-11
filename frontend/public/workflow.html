@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the Booking Agent works</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #fff; --surface-2: #f1f3f6; --border: #e3e6eb;
+    --text: #14171c; --muted: #5f6873; --accent: #4f46e5; --accent-soft: #eef0ff;
+    --next: #111827; --py: #2563eb; --py-soft: #eff5ff; --llm: #7c3aed; --llm-soft: #f5f0ff;
+    --ok: #15803d; --ok-soft: #ecfdf3; --clinic: #0f766e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; cursor: pointer; }
+  code, pre { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 28px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; }
+  .brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, #4f46e5, #be185d); color: #fff; }
+  header a { color: var(--muted); font-size: 14px; text-decoration: none; }
+  header a:hover { color: var(--text); }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 1px 2px rgb(16 24 40 / .05), 0 4px 16px rgb(16 24 40 / .06); }
+
+  /* ---------- stage ---------- */
+  .stage-wrap { overflow-x: auto; padding: 44px 8px 8px; }
+  .stage { position: relative; min-width: 960px; aspect-ratio: 1000 / 430; }
+  .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .edge { stroke: #cfd4dc; stroke-width: 2; fill: none; vector-effect: non-scaling-stroke; transition: stroke .3s; }
+  .edge.live { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 6 6; animation: flow .6s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -12; } }
+  .group { position: absolute; border: 1.5px dashed var(--border); border-radius: 18px; }
+  .group span { position: absolute; top: -11px; left: 14px; background: var(--surface); padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  .group.g-next { border-color: #c7cbd3; }
+  .group.g-py { border-color: #bfd3fb; } .group.g-py span { color: var(--py); }
+  .group.g-llm { border-color: #d9c8fb; } .group.g-llm span { color: var(--llm); }
+  .node { position: absolute; transform: translate(-50%, -50%); width: 140px; padding: 10px 12px; text-align: center;
+    background: var(--surface); border: 1.5px solid var(--border); border-radius: 14px; transition: all .35s ease; opacity: .55; }
+  .node .ic { font-size: 22px; line-height: 1; }
+  .node b { display: block; font-size: 13.5px; margin-top: 4px; }
+  .node small { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .node.on { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 5px var(--accent-soft), 0 8px 24px rgb(16 24 40 / .1); transform: translate(-50%, -50%) scale(1.04); }
+  .node.py.on { border-color: var(--py); box-shadow: 0 0 0 5px var(--py-soft), 0 8px 24px rgb(16 24 40 / .1); }
+  .node.llm.on { border-color: var(--llm); box-shadow: 0 0 0 5px var(--llm-soft), 0 8px 24px rgb(16 24 40 / .1); }
+  .packet { position: absolute; transform: translate(-50%, -50%); z-index: 5; pointer-events: none; opacity: 0;
+    background: var(--accent); color: #fff; font: 600 12px/1 ui-monospace, Consolas, monospace; padding: 7px 10px; border-radius: 999px; white-space: nowrap;
+    box-shadow: 0 6px 18px rgb(79 70 229 / .35); }
+  .packet.show { opacity: 1; }
+  .packet.llm { background: var(--llm); box-shadow: 0 6px 18px rgb(124 58 237 / .35); }
+  .packet.py { background: var(--py); box-shadow: 0 6px 18px rgb(37 99 235 / .35); }
+  .packet.ok { background: var(--ok); box-shadow: 0 6px 18px rgb(21 128 61 / .35); }
+  .loop-badge { position: absolute; left: 72%; top: 50%; transform: translate(95px, -50%); font-size: 12px; font-weight: 600; color: var(--llm);
+    background: var(--llm-soft); border-radius: 999px; padding: 4px 10px; opacity: 0; transition: opacity .3s; }
+  .loop-badge.show { opacity: 1; }
+
+  /* ---------- controls ---------- */
+  .controls { display: flex; align-items: center; gap: 10px; padding: 12px 16px; flex-wrap: wrap; }
+  .btn { border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 8px 14px; font-weight: 550; }
+  .btn:hover:not(:disabled) { background: var(--surface-2); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #4338ca; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .dots { display: flex; gap: 6px; flex: 1; justify-content: center; flex-wrap: wrap; }
+  .dots button { width: 10px; height: 10px; border-radius: 50%; border: 0; padding: 0; background: #d5d9e0; transition: all .2s; }
+  .dots button.done { background: #a5b4fc; }
+  .dots button.cur { background: var(--accent); width: 26px; border-radius: 999px; }
+  .counter { font-size: 13px; color: var(--muted); min-width: 64px; text-align: right; }
+  .kbd { font-size: 12px; color: var(--muted); }
+
+  /* ---------- explanation ---------- */
+  .bottom { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; }
+  .explain { padding: 22px 24px; }
+  .step-no { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  .explain h2 { margin: 6px 0 8px; font-size: 22px; letter-spacing: -.01em; }
+  .explain p { margin: 0 0 14px; color: #39414b; }
+  .explain p b { color: var(--text); }
+  .code-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  pre.code { margin: 0; background: #0f172a; color: #e2e8f0; border-radius: 12px; padding: 14px 16px; font-size: 12.5px; line-height: 1.55; overflow-x: auto; white-space: pre; }
+  .fade { animation: fade .35s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+
+  /* ---------- mini chat ---------- */
+  .mini { display: flex; flex-direction: column; overflow: hidden; }
+  .mini-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .mini-head .ic { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #e7f6f4; }
+  .mini-head small { display: block; color: var(--muted); }
+  .mini-body { flex: 1; padding: 14px; display: flex; flex-direction: column; gap: 9px; min-height: 300px; background: var(--surface); font-size: 13px; }
+  .mini-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; color: var(--muted); padding: 10px 14px 0; }
+  .m-user { align-self: flex-end; background: var(--clinic); color: #fff; padding: 8px 12px; border-radius: 14px 14px 4px 14px; max-width: 85%; }
+  .m-agent { align-self: flex-start; background: var(--surface-2); padding: 8px 12px; border-radius: 14px 14px 14px 4px; max-width: 90%; }
+  .m-tool { align-self: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 4px 9px; font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .m-tool i { font-style: normal; color: var(--ok); font-weight: 700; }
+  .m-book { align-self: flex-start; background: var(--ok-soft); border: 1px solid #abefc6; border-left: 3px solid var(--ok); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; }
+  .m-book em { display: block; font-style: normal; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; color: var(--ok); }
+  .m-typing { align-self: flex-start; color: var(--muted); font-size: 12px; font-style: italic; }
+  .m-empty { margin: auto; color: var(--muted); text-align: center; font-size: 13px; }
+  .new { animation: fade .4s ease; }
+
+  @media (max-width: 900px) { .bottom { grid-template-columns: 1fr; } header { padding: 12px 16px; } main { padding: 12px; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-mark">✦</span> How the Booking Agent works</div>
+  <a href="/">← Back to the app</a>
+</header>
+
+<main>
+  <section class="card stage-wrap" aria-label="System diagram">
+    <div class="stage" id="stage">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" id="edges"></svg>
+      <div class="group g-next" style="left:15%;top:28%;width:32%;height:44%"><span>Next.js app</span></div>
+      <div class="group g-py" style="left:48.5%;top:28%;width:50.5%;height:70%"><span>Python FastAPI backend</span></div>
+      <div class="group g-llm" style="left:61%;top:-6%;width:22%;height:34%"><span>AI model API</span></div>
+      <div class="loop-badge" id="loopBadge">↻ agent loop</div>
+      <div class="packet" id="packet"></div>
+    </div>
+  </section>
+
+  <section class="card controls">
+    <button class="btn" id="prev">← Back</button>
+    <button class="btn" id="replay" title="Replay this step's animation">↻ Replay</button>
+    <button class="btn" id="auto">▶ Auto play</button>
+    <div class="dots" id="dots" aria-label="Steps"></div>
+    <span class="kbd">← → keys</span>
+    <span class="counter" id="counter"></span>
+    <button class="btn primary" id="next">Next →</button>
+  </section>
+
+  <section class="bottom">
+    <article class="card explain" id="explain" aria-live="polite"></article>
+    <aside class="card mini">
+      <div class="mini-label">What the user sees</div>
+      <div class="mini-head"><span class="ic">🩺</span><div><b>City Health Clinic</b><small>Book a doctor's appointment</small></div></div>
+      <div class="mini-body" id="mini"></div>
+    </aside>
+  </section>
+</main>
+
+<script>
+// ---------------------------------------------------------------- diagram
+const NODES = {
+  user:  { x: 8.5, y: 50, ic: "🧑", t: "You",              s: "types in the browser" },
+  ui:    { x: 23, y: 50, ic: "💬", t: "Chat page",        s: "app/page.tsx" },
+  proxy: { x: 39, y: 50, ic: "🔀", t: "API route",        s: "app/api/[...path]" },
+  api:   { x: 56, y: 50, ic: "⚡", t: "FastAPI /chat",     s: "api.py · port 8010", cls: "py" },
+  loop:  { x: 72, y: 50, ic: "🔁", t: "Agent loop",       s: "Session.send() · agent.py", cls: "py" },
+  llm:   { x: 72, y: 12, ic: "🧠", t: "LLM",              s: "Sarvam-105B or Claude", cls: "llm" },
+  tools: { x: 72, y: 86, ic: "🛠️", t: "Tools",            s: "Python functions", cls: "py" },
+  data:  { x: 91, y: 86, ic: "🗂️", t: "Booking data",     s: "doctors, slots, bookings", cls: "py" },
+};
+const EDGES = [["user","ui"],["ui","proxy"],["proxy","api"],["api","loop"],["loop","llm"],["loop","tools"],["tools","data"]];
+
+// ---------------------------------------------------------------- the story
+const TOMORROW = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
+const STEPS = [
+  {
+    title: "Meet the pieces",
+    text: "The app has two projects. The <b>Next.js app</b> is what you see. The <b>Python FastAPI backend</b> holds the agent: the loop, the tools and the booking data. The <b>LLM</b> (Sarvam or Claude) is the brain that decides what to do, but it can only act through the tools we give it. Press <b>Next</b> to follow one message through the system.",
+    on: Object.keys(NODES),
+    label: "Project layout", code:
+`Day 1/
+├─ run.bat              ← starts everything
+├─ frontend/            ← Next.js (UI + API route)
+│  └─ app/page.tsx, app/api/[...path]/route.ts
+└─ backend/             ← Python FastAPI (the agent)
+   ├─ api.py            ← HTTP endpoints
+   ├─ agent.py          ← tools + agent loop
+   └─ .env              ← API keys (never committed)`,
+    chat: [],
+  },
+  {
+    title: "You type a message",
+    text: "You ask in plain language. You don't pick a doctor from a form; the agent figures out what you need.",
+    on: ["user", "ui"], path: [["user", "ui", "“I need a pediatrician tomorrow”"]],
+    label: "What you typed", code: `I need a pediatrician tomorrow`,
+    chat: [["user", "I need a pediatrician tomorrow"], ["typing"]],
+  },
+  {
+    title: "The page calls its own API",
+    text: "The chat page sends the message to its own server route, <b>/api/chat</b>. The browser never talks to Python directly, so the backend address and keys stay hidden.",
+    on: ["ui", "proxy"], path: [["ui", "proxy", "POST /api/chat"]],
+    label: "Request body", code:
+`{
+  "session_id": "6f1c…",      // one id per conversation
+  "business": "clinic",
+  "message": "I need a pediatrician tomorrow"
+}`,
+  },
+  {
+    title: "Next.js forwards it to Python",
+    text: "The API route is a tiny <b>proxy</b>: it forwards the same request to the FastAPI backend on port 8010 and returns whatever comes back.",
+    on: ["proxy", "api"], path: [["proxy", "api", "POST :8010/chat"]],
+    label: "frontend/app/api/[...path]/route.ts", code:
+`const BACKEND = process.env.BACKEND_URL ?? "http://127.0.0.1:8010";
+
+const res = await fetch(\`\${BACKEND}/\${path.join("/")}\`, {
+  method: req.method,
+  body: await req.text(),
+});
+return new Response(res.body, { status: res.status });`,
+  },
+  {
+    title: "FastAPI finds your conversation",
+    text: "FastAPI validates the request, then looks up your <b>Session</b>. The session remembers the whole chat history, so the agent knows what you said earlier. It starts with the <b>system prompt</b>: the agent's rules.",
+    on: ["api", "loop"], path: [["api", "loop", "session.send(message)"]],
+    label: "backend/api.py", code:
+`@app.post("/chat")
+def chat(body: ChatIn):
+    session = sessions.get(body.session_id) or Session(body.business)
+    return session.send(body.message)
+
+# session.messages now:
+# [system] You are the booking assistant for City Health Clinic…
+#          Before booking, summarise and get an explicit yes…
+# [user]   I need a pediatrician tomorrow`,
+  },
+  {
+    title: "The agent asks the model",
+    text: "The loop sends the history <b>plus a list of tools</b> to the LLM. Each tool has a name, a description and the inputs it needs. That's how the model knows what it is allowed to do.",
+    on: ["loop", "llm"], path: [["loop", "llm", "messages + tools", "llm"]], loop: true,
+    label: "Request to the LLM (simplified)", code:
+`{
+  "model": "sarvam-105b",
+  "messages": [ …system…, …user… ],
+  "tools": [
+    { "name": "list_doctors",        "parameters": {} },
+    { "name": "get_available_slots", "parameters": { "doctor", "date" } },
+    { "name": "book_appointment",    "parameters": { "doctor", "date", "time",
+                                                     "patient_name", "phone" } }
+  ]
+}`,
+  },
+  {
+    title: "The model picks a tool",
+    text: "The model doesn't answer yet. It doesn't know which doctor is a pediatrician, so it replies with a <b>tool call</b>: “please run <code>list_doctors</code>”. The model never runs code itself; it only asks.",
+    on: ["llm", "loop"], path: [["llm", "loop", "tool_call: list_doctors()", "llm"]], loop: true,
+    label: "LLM response", code:
+`{
+  "finish_reason": "tool_calls",
+  "tool_calls": [
+    { "id": "call_1", "function": { "name": "list_doctors", "arguments": "{}" } }
+  ]
+}`,
+  },
+  {
+    title: "Python runs the tool",
+    text: "Our loop runs the real Python function and captures the result. This is the <b>agentic</b> part: the model chose the action and our code performed it.",
+    on: ["loop", "tools"], path: [["loop", "tools", "list_doctors()", "py"], ["tools", "loop", "{ Dr. Rao: Pediatrician, … }", "ok"]], loop: true,
+    label: "backend/agent.py", code:
+`DOCTORS = {"Dr. Sharma": "General Physician",
+           "Dr. Mehta":  "Dermatologist",
+           "Dr. Rao":    "Pediatrician"}
+
+def list_doctors() -> dict:
+    return DOCTORS`,
+    chat: [["user", "I need a pediatrician tomorrow"], ["tool", "Looked up doctors"], ["typing"]],
+  },
+  {
+    title: "The result goes back, and the model calls again",
+    text: "The tool result is added to the history and sent back to the model. Now it knows <b>Dr. Rao</b> is the pediatrician, so it asks for a second tool: the free slots for tomorrow.",
+    on: ["loop", "llm"], path: [["loop", "llm", "tool result", "llm"], ["llm", "loop", `get_available_slots(Dr. Rao, ${TOMORROW})`, "llm"]], loop: true,
+    label: "History grows each round", code:
+`[user]      I need a pediatrician tomorrow
+[assistant] tool_call list_doctors()
+[tool]      {"Dr. Sharma": …, "Dr. Rao": "Pediatrician"}
+[assistant] tool_call get_available_slots(doctor="Dr. Rao", date="${TOMORROW}")`,
+  },
+  {
+    title: "Checking real availability",
+    text: "This tool reads the <b>booking data</b>, so the agent can't make up a time that is already taken. Tools also <b>validate</b> input: a past date or an unknown doctor returns an error, and the model then corrects itself.",
+    on: ["loop", "tools", "data"], path: [["loop", "tools", "get_available_slots()", "py"], ["tools", "data", "read bookings", "py"], ["data", "tools", "taken: none", "ok"], ["tools", "loop", "[10:00, 11:00, 12:00 …]", "ok"]], loop: true,
+    label: "backend/agent.py", code:
+`def get_available_slots(doctor: str, date: str) -> list[str]:
+    if doctor not in DOCTORS:
+        raise ValueError("Unknown doctor")      # → sent back as an error
+    parse_future_date(date)                    # rejects past dates
+    taken = {a["time"] for a in appointments
+             if a["doctor"] == doctor and a["date"] == date}
+    return [s for s in SLOTS if s not in taken]`,
+    chat: [["user", "I need a pediatrician tomorrow"], ["tool", "Looked up doctors"], ["tool", "Checked free slots"], ["typing"]],
+  },
+  {
+    title: "The model writes the answer, and the loop ends",
+    text: "With the slots in hand, the model replies with <b>plain text and no tool calls</b>. That is the signal to stop the loop. This is the whole idea of an agent: <b>call tools until there's enough information, then answer</b>.",
+    on: ["loop", "llm"], path: [["loop", "llm", "slots result", "llm"], ["llm", "loop", "text answer ✓", "ok"]], loop: true,
+    label: "The agent loop (agent.py)", code:
+`while True:
+    msg = ask_llm(messages, tools)
+    messages.append(msg)
+    if not msg.tool_calls:          # plain answer → done
+        return msg.content
+    for call in msg.tool_calls:     # otherwise run each tool
+        result = run_tool(call.name, call.args)
+        messages.append(tool_result(call.id, result))`,
+  },
+  {
+    title: "The reply travels back to you",
+    text: "FastAPI returns the answer <b>and the list of tool calls</b>, so the UI can show each step the agent took. You can expand a step in the app to see its exact input and output.",
+    on: ["loop", "api", "proxy", "ui", "user"], path: [["loop", "api", "{ reply, tools }", "ok"], ["api", "proxy", "200 OK", "ok"], ["proxy", "ui", "200 OK", "ok"], ["ui", "user", "reply + steps", "ok"]],
+    label: "Response JSON", code:
+`{
+  "reply": "Dr. Rao is our pediatrician. Free slots tomorrow: 10:00, 11:00, …
+            Which time works, and what is the patient's name and phone?",
+  "tools": [
+    { "name": "list_doctors",        "args": {}, "is_error": false, … },
+    { "name": "get_available_slots", "args": { "doctor": "Dr. Rao", … }, … }
+  ]
+}`,
+    chat: [["user", "I need a pediatrician tomorrow"], ["tool", "Looked up doctors"], ["tool", "Checked free slots"],
+           ["agent", "Dr. Rao is our pediatrician. Free slots tomorrow: 10:00, 11:00, 12:00, 14:00… Which time works, and the patient's name and phone?"]],
+  },
+  {
+    title: "You give details, and the agent asks to confirm",
+    text: "You send the time, name and phone. The same journey repeats, but this time the model needs no tool: the <b>system prompt</b> tells it to summarise and get an explicit <b>yes</b> before booking anything.",
+    on: ["user", "ui", "proxy", "api", "loop", "llm"], fast: true,
+    path: [["user", "ui", "“11:00, Asha Verma, 98765…”"], ["ui", "proxy", "POST /api/chat"], ["proxy", "api", "POST :8010/chat"], ["api", "loop", "session.send()", "py"], ["loop", "llm", "history + tools", "llm"], ["llm", "loop", "text: please confirm", "ok"], ["loop", "api", "reply", "ok"], ["api", "proxy", "", "ok"], ["proxy", "ui", "", "ok"]],
+    label: "Rule from the system prompt", code:
+`Before booking, summarise all details and get an explicit yes.
+Never invent availability - use the tools.
+After booking, share the confirmation ID.`,
+    chat: [["user", "I need a pediatrician tomorrow"], ["tool", "Looked up doctors"], ["tool", "Checked free slots"],
+           ["agent", "Dr. Rao is our pediatrician. Free slots tomorrow: 10:00, 11:00, 12:00, 14:00… Which time works, and the patient's name and phone?"],
+           ["user", "11:00, Asha Verma, 9876543210"],
+           ["agent", "Please confirm: Dr. Rao, tomorrow at 11:00 for Asha Verma (9876543210). Shall I book it?"]],
+  },
+  {
+    title: "You say yes, and the agent books",
+    text: "Now the model calls <b>book_appointment</b>. The tool checks the slot one last time, then <b>writes</b> the booking and creates a confirmation ID. If someone took that slot a moment ago, it raises an error instead of double-booking.",
+    on: ["user", "ui", "proxy", "api", "loop", "llm", "tools", "data"], fast: true, loop: true,
+    path: [["user", "ui", "“yes”"], ["ui", "proxy", "POST /api/chat"], ["proxy", "api", ""], ["api", "loop", "", "py"], ["loop", "llm", "history + tools", "llm"], ["llm", "loop", "tool_call: book_appointment", "llm"], ["loop", "tools", "book_appointment()", "py"], ["tools", "data", "write booking", "py"], ["data", "tools", "APT-1B607C", "ok"]],
+    label: "backend/agent.py", code:
+`def book_appointment(doctor, date, time, patient_name, phone) -> dict:
+    if time not in get_available_slots(doctor, date):
+        raise ValueError("not available")       # no double booking
+    appt = {"id": new_id("APT"), "doctor": doctor, "date": date,
+            "time": time, "patient_name": patient_name, "phone": phone}
+    appointments.append(appt)
+    return appt`,
+  },
+  {
+    title: "Booking confirmed",
+    text: "The result goes to the model, which writes the final message with the ID. The UI sees a successful <b>book_appointment</b> step, shows a green confirmation card and adds the booking to the sidebar.",
+    on: ["tools", "loop", "llm", "api", "proxy", "ui", "user"], fast: true,
+    path: [["tools", "loop", "{ id: APT-1B607C, … }", "ok"], ["loop", "llm", "tool result", "llm"], ["llm", "loop", "text answer ✓", "ok"], ["loop", "api", "{ reply, tools }", "ok"], ["api", "proxy", "", "ok"], ["proxy", "ui", "", "ok"], ["ui", "user", "confirmed!", "ok"]],
+    label: "Tool step the UI receives", code:
+`{ "name": "book_appointment",
+  "is_error": false,
+  "result": { "id": "APT-1B607C", "doctor": "Dr. Rao",
+              "date": "${TOMORROW}", "time": "11:00",
+              "patient_name": "Asha Verma" } }`,
+    chat: [["user", "11:00, Asha Verma, 9876543210"],
+           ["agent", "Please confirm: Dr. Rao, tomorrow at 11:00 for Asha Verma (9876543210). Shall I book it?"],
+           ["user", "yes"], ["tool", "Booked the appointment"], ["book", "Dr. Rao · tomorrow 11:00 · APT-1B607C"],
+           ["agent", "Your appointment is confirmed! Confirmation ID: APT-1B607C. See you tomorrow at 11:00."]],
+  },
+  {
+    title: "Recap: what makes it an agent",
+    text: "A normal chatbot only writes text. This agent can <b>act</b>: the LLM decides which tool to call, Python runs it safely, and the loop repeats until the job is done. To make a new agent (hotel, cab, salon…), keep the loop and change only the <b>tools</b> and the <b>system prompt</b>. That's exactly how the clinic and the flower shop share one loop.",
+    on: ["loop", "llm", "tools", "data"], loop: true,
+    label: "The recipe", code:
+`1. Tools        plain functions that read / change real data
+2. Schemas      describe each tool so the model can call it
+3. System prompt rules: confirm first, never invent, be short
+4. Loop         ask model → run requested tools → repeat → answer
+5. Guard rails  tools validate input; errors go back to the model`,
+  },
+];
+
+// ---------------------------------------------------------------- rendering
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), packet = $("packet");
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let cur = 0, runId = 0, autoTimer = null;
+
+for (const [id, n] of Object.entries(NODES)) {
+  const el = document.createElement("div");
+  el.className = `node ${n.cls || ""}`;
+  el.id = `n-${id}`;
+  el.style.left = `${n.x}%`; el.style.top = `${n.y}%`;
+  el.innerHTML = `<div class="ic">${n.ic}</div><b>${n.t}</b><small>${n.s}</small>`;
+  stage.appendChild(el);
+}
+const svg = $("edges");
+for (const [a, b] of EDGES) {
+  const l = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  l.setAttribute("class", "edge"); l.id = `e-${a}-${b}`;
+  l.setAttribute("x1", NODES[a].x); l.setAttribute("y1", NODES[a].y);
+  l.setAttribute("x2", NODES[b].x); l.setAttribute("y2", NODES[b].y);
+  svg.appendChild(l);
+}
+STEPS.forEach((_, i) => {
+  const d = document.createElement("button");
+  d.setAttribute("aria-label", `Step ${i + 1}`);
+  d.onclick = () => go(i);
+  $("dots").appendChild(d);
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const edgeEl = (a, b) => $(`e-${a}-${b}`) || $(`e-${b}-${a}`);
+
+async function animate(step, id) {
+  document.querySelectorAll(".edge.live").forEach((e) => e.classList.remove("live"));
+  packet.className = "packet";
+  if (!step.path) return;
+  const hop = reduce ? 0 : step.fast ? 650 : 1100;
+  for (const [a, b, label, kind] of step.path) {
+    if (id !== runId) return;
+    const e = edgeEl(a, b);
+    e && e.classList.add("live");
+    packet.textContent = label || "•••";
+    packet.className = `packet show ${kind || ""}`;
+    packet.style.transition = "none";
+    packet.style.left = `${NODES[a].x}%`; packet.style.top = `${NODES[a].y}%`;
+    packet.offsetWidth; // restart the transition from the start node
+    packet.style.transition = `left ${hop}ms cubic-bezier(.45,.05,.35,1), top ${hop}ms cubic-bezier(.45,.05,.35,1)`;
+    packet.style.left = `${NODES[b].x}%`; packet.style.top = `${NODES[b].y}%`;
+    await sleep(hop + (step.fast ? 120 : 350));
+    e && e.classList.remove("live");
+  }
+  if (id === runId) packet.classList.remove("show");
+}
+
+function lastChat(i) {
+  for (let k = i; k >= 0; k--) if (STEPS[k].chat) return STEPS[k].chat;
+  return [];
+}
+
+function renderChat(i) {
+  const items = lastChat(i), prev = i > 0 ? lastChat(i - 1) : [];
+  const mini = $("mini");
+  mini.innerHTML = "";
+  if (!items.length) { mini.innerHTML = '<div class="m-empty">The chat is empty.<br>Press Next to send a message.</div>'; return; }
+  items.forEach(([kind, text], k) => {
+    const el = document.createElement("div");
+    const isNew = JSON.stringify(prev[k]) !== JSON.stringify(items[k]);
+    el.className = `m-${kind}${isNew ? " new" : ""}`;
+    if (kind === "tool") el.innerHTML = `<i>✓</i>`;
+    if (kind === "typing") text = "Agent is thinking and using tools…";
+    if (kind === "book") el.innerHTML = "<em>Booking confirmed</em>";
+    el.append(document.createTextNode(text));
+    mini.appendChild(el);
+  });
+}
+
+function go(i) {
+  cur = Math.max(0, Math.min(STEPS.length - 1, i));
+  const s = STEPS[cur];
+  document.querySelectorAll(".node").forEach((n) => n.classList.toggle("on", s.on.includes(n.id.slice(2))));
+  $("loopBadge").classList.toggle("show", !!s.loop);
+  const ex = $("explain");
+  ex.innerHTML = `<div class="step-no">Step ${cur + 1} of ${STEPS.length}</div><h2></h2><p></p><div class="code-label"></div><pre class="code"></pre>`;
+  ex.querySelector("h2").textContent = s.title;
+  ex.querySelector("p").innerHTML = s.text;          // trusted, written above
+  ex.querySelector(".code-label").textContent = s.label;
+  ex.querySelector("pre").textContent = s.code;      // code shown as plain text
+  ex.classList.remove("fade"); ex.offsetWidth; ex.classList.add("fade");
+  [...$("dots").children].forEach((d, k) => { d.className = k === cur ? "cur" : k < cur ? "done" : ""; });
+  $("counter").textContent = `${cur + 1} / ${STEPS.length}`;
+  $("prev").disabled = cur === 0;
+  $("next").textContent = cur === STEPS.length - 1 ? "Start over ↺" : "Next →";
+  renderChat(cur);
+  animate(s, ++runId);
+}
+
+function next() { go(cur === STEPS.length - 1 ? 0 : cur + 1); }
+function stopAuto() { clearInterval(autoTimer); autoTimer = null; $("auto").textContent = "▶ Auto play"; }
+
+$("next").onclick = () => { stopAuto(); next(); };
+$("prev").onclick = () => { stopAuto(); go(cur - 1); };
+$("replay").onclick = () => animate(STEPS[cur], ++runId);
+$("auto").onclick = () => {
+  if (autoTimer) return stopAuto();
+  $("auto").textContent = "❚❚ Pause";
+  next();
+  autoTimer = setInterval(() => (cur === STEPS.length - 1 ? stopAuto() : next()), 9000);
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight") { stopAuto(); next(); }
+  if (e.key === "ArrowLeft") { stopAuto(); go(cur - 1); }
+});
+
+go(0);
+</script>
+</body>
+</html>

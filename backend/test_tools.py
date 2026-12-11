@@ -1,7 +1,10 @@
-"""Checks the booking tools without calling the API: python test_tools.py"""
+"""Checks the booking tools and API routes without calling any model: python test_tools.py"""
 import datetime as dt
 
-import booking_agent as b
+from fastapi.testclient import TestClient
+
+import agent as b
+from api import app
 
 tomorrow = (dt.date.today() + dt.timedelta(days=1)).isoformat()
 yesterday = (dt.date.today() - dt.timedelta(days=1)).isoformat()
@@ -29,10 +32,17 @@ order = b.place_order("Orchid Pot", 2, tomorrow, "Asha", "MG Road")
 assert order["total_inr"] == 2 * 1499 and b.PRODUCTS["Orchid Pot"]["stock"] == 1
 assert raises(b.place_order, "Orchid Pot", 2, tomorrow, "Asha", "MG Road")
 
-# schemas build for every tool
-for biz in b.BUSINESSES.values():
-    for fn, desc, *props in biz["tools"]:
-        s = b.schema(fn, desc, **(props[0] if props else {}))
-        assert s["input_schema"]["required"] == list(props[0] if props else {})
+# tool errors are returned to the model, not raised
+result, is_error = b.run_tool({"list_doctors": b.list_doctors}, "nope", {})
+assert is_error and result.startswith("Error")
 
-print("all tool checks passed")
+# API routes
+api = TestClient(app)
+assert api.get("/health").json()["ok"] is True
+assert {x["id"] for x in api.get("/businesses").json()} == {"clinic", "flower"}
+assert api.get("/bookings/clinic").json()[0]["id"] == appt["id"]
+assert api.get("/bookings/nope").status_code == 404
+assert api.post("/chat", json={"session_id": "x" * 10, "business": "nope", "message": "hi"}).status_code == 404
+assert api.post("/chat", json={"session_id": "x" * 10, "business": "clinic", "message": ""}).status_code == 422
+
+print("all checks passed")
