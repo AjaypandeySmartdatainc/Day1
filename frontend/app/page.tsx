@@ -12,17 +12,6 @@ type Message =
   | { role: "agent"; text: string; tools: ToolEvent[] }
   | { role: "error"; text: string; retry: string };
 
-const TOOL_LABELS: Record<string, string> = {
-  list_doctors: "Looked up doctors",
-  get_available_slots: "Checked free slots",
-  book_appointment: "Booked the appointment",
-  list_products: "Checked flowers and stock",
-  place_order: "Placed the order",
-};
-const TOOL_CHAIN: Record<string, string[]> = {
-  clinic: ["list_doctors", "get_available_slots", "book_appointment"],
-  flower: ["list_products", "place_order"],
-};
 const BOOKING_TOOLS = new Set(["book_appointment", "place_order"]);
 const TITLE = "Book a doctor or order flowers, just by chatting.";
 let introShown = false;
@@ -42,15 +31,12 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
 
 export default function Home() {
   const [businesses, setBusinesses] = useState<Business[]>([]);
-  const [provider, setProvider] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [active, setActive] = useState<Business | null>(null);
 
   const connect = useCallback(() => {
     setOffline(false);
-    api<{ provider: string }>("health")
-      .then((h) => setProvider(h.provider))
-      .then(() => api<Business[]>("businesses"))
+    api<Business[]>("businesses")
       .then(setBusinesses)
       .catch(() => setOffline(true));
   }, []);
@@ -64,24 +50,13 @@ export default function Home() {
           <span className="wordmark" translate="no">smartData</span>
           <span className="brand-name">Booking Agent</span>
         </button>
-        <span className="session-note">Agentic AI training · Day&nbsp;1</span>
-        <a className="how-link" href="/workflow.html" target="_blank" rel="noopener">
-          How it works <Icon name="external" size={16} />
-          <span className="sr-only">(opens in a new tab)</span>
-        </a>
-        <span className={`status ${offline ? "down" : provider ? "up" : ""}`} role="status">
-          <span className="dot" aria-hidden="true" />
-          <span className="status-text">
-            {offline ? "Backend offline" : provider ? `Online · ${provider === "sarvam" ? "Sarvam AI" : "Claude"}` : "Connecting…"}
-          </span>
-        </span>
       </header>
 
       {offline && (
         <div className="banner" role="alert">
           <Icon name="alert" />
-          <p>Can&apos;t reach the Python agent backend. Start everything with <code>run.bat</code>, then try again.</p>
-          <button className="btn" onClick={connect}><Icon name="retry" size={18} /> Retry connection</button>
+          <p>We can&apos;t connect right now. Please try again in a moment.</p>
+          <button className="btn" onClick={connect}><Icon name="retry" size={18} /> Try again</button>
         </div>
       )}
 
@@ -99,8 +74,8 @@ export default function Home() {
             />
           )}
           <p className="lead">
-            An AI agent checks real availability, confirms the details with you, then makes the booking. Every tool it
-            calls is shown with its exact input and output.
+            Tell us what you need in your own words. We check what&apos;s available, confirm the details with you, then
+            make the booking.
           </p>
 
           <div className="choices">
@@ -111,22 +86,18 @@ export default function Home() {
                   <span className="choice-title">{b.title}</span>
                 </span>
                 <span className="choice-tagline">{b.tagline}</span>
-                <span className="choice-tools">
-                  <span className="sr-only">Tools:</span>
-                  {(TOOL_CHAIN[b.id] ?? []).map((t) => <code key={t} translate="no">{t}</code>)}
-                </span>
                 <span className="choice-cta">Start chatting <Icon name="arrow" size={18} /></span>
               </button>
             ))}
             {!businesses.length && !offline &&
               [0, 1].map((i) => <div key={i} className="choice skeleton" aria-hidden="true" />)}
-            {offline && <p className="choices-empty">The two sample businesses load once the backend is running.</p>}
+            {offline && <p className="choices-empty">Our services will appear here once we&apos;re connected.</p>}
           </div>
 
           <ol className="how">
-            <li><b>You ask</b> in plain language.</li>
-            <li><b>The agent calls tools</b> to check doctors, slots or&nbsp;stock.</li>
-            <li><b>It confirms with you</b>, then books and gives you an&nbsp;ID.</li>
+            <li><b>Tell us what you need</b>, in your own words.</li>
+            <li><b>We check availability</b> for doctors, time slots or&nbsp;flowers.</li>
+            <li><b>You confirm</b>, and get a confirmation number.</li>
           </ol>
         </main>
       )}
@@ -137,8 +108,8 @@ export default function Home() {
 function Chat({ business, onBack }: { business: Business; onBack: () => void }) {
   const [sessionId, setSessionId] = useState(() => crypto.randomUUID());
   const [messages, setMessages] = useState<Message[]>([]);
+  // Only this visitor's bookings: the backend list holds every customer's, so it is never shown here.
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [bookingsError, setBookingsError] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [announce, setAnnounce] = useState("");
@@ -146,11 +117,6 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const loadBookings = useCallback(() => {
-    setBookingsError(false);
-    api<Booking[]>(`bookings/${business.id}`).then(setBookings).catch(() => setBookingsError(true));
-  }, [business.id]);
-  useEffect(loadBookings, [loadBookings]);
   // Focus the composer on desktop only; on phones it would pop the keyboard over the empty state.
   useEffect(() => { if (matchMedia("(pointer: fine)").matches) inputRef.current?.focus(); }, []);
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -165,7 +131,7 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
     if (!isRetry) setInput("");
     setMessages((m) => [...m.filter((x) => x.role !== "error"), ...(isRetry ? [] : [{ role: "user" as const, text }])]);
     setBusy(true);
-    setAnnounce("Agent is working…");
+    setAnnounce("Checking…");
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     try {
@@ -174,12 +140,14 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
       }, ctrl.signal);
       setMessages((m) => [...m, { role: "agent", text: out.reply, tools: out.tools }]);
       setAnnounce(out.reply.replace(/\*\*/g, ""));
-      if (out.tools.some((t) => BOOKING_TOOLS.has(t.name) && !t.is_error)) loadBookings();
+      const made = out.tools.filter((t) => BOOKING_TOOLS.has(t.name) && !t.is_error).map((t) => t.result as Booking);
+      if (made.length) setBookings((b) => [...b, ...made]);
     } catch (e) {
       if (ctrl.signal.aborted) {
         setAnnounce("Stopped.");
       } else {
-        const msg = `The agent couldn't answer. ${(e as Error).message}`;
+        console.error("chat request failed:", e); // details for developers, not customers
+        const msg = "Sorry, something went wrong on our side. Please try again.";
         setMessages((m) => [...m, { role: "error", text: msg, retry: text }]);
         setAnnounce(msg);
       }
@@ -199,8 +167,6 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
     setInput("");
     inputRef.current?.focus();
   }
-
-  const lastAgent = messages.findLastIndex((m) => m.role === "agent");
 
   return (
     <main className={`chat-layout theme-${business.id}`} id="main">
@@ -223,7 +189,7 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
             <div className="empty">
               <span className="empty-icon"><Icon name={businessIcon(business.id)} size={32} /></span>
               <h2>Ask for {business.id === "flower" ? "a bouquet" : "an appointment"}</h2>
-              <p>You&apos;ll see every tool the agent calls. Try one of these, or type your own.</p>
+              <p>Try one of these, or type your own request.</p>
               <div className="chips">
                 {business.examples.map((ex) => (
                   <button key={ex} className="chip" onClick={() => send(ex)} disabled={busy}>{ex}</button>
@@ -247,7 +213,6 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
               <div key={i} className="row agent">
                 <span className="avatar"><Icon name={businessIcon(business.id)} size={18} /></span>
                 <div className="agent-body">
-                  {m.tools.length > 0 && <ToolSteps tools={m.tools} defaultOpen={i === lastAgent} />}
                   {m.tools.filter((t) => BOOKING_TOOLS.has(t.name) && !t.is_error).map((t, j) => (
                     <Confirmation key={j} booking={t.result as Booking} />
                   ))}
@@ -262,7 +227,7 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
               <span className="avatar"><Icon name={businessIcon(business.id)} size={18} /></span>
               <div className="bubble typing">
                 <span className="dots" aria-hidden="true"><i /><i /><i /></span>
-                Working: the agent is choosing and calling tools…
+                Checking availability…
               </div>
             </div>
           )}
@@ -286,7 +251,7 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
             }}
           />
           {busy ? (
-            <button type="button" className="send stop" onClick={stop} aria-label="Stop the agent">
+            <button type="button" className="send stop" onClick={stop} aria-label="Stop">
               <Icon name="stop" />
             </button>
           ) : (
@@ -299,53 +264,19 @@ function Chat({ business, onBack }: { business: Business; onBack: () => void }) 
       </section>
 
       <aside className="side" id="bookings" aria-labelledby="bookings-title">
-        <h2 id="bookings-title">Bookings <span className="count">{bookings.length}</span></h2>
-        {bookingsError ? (
-          <div className="side-empty">
-            <p>Couldn&apos;t load bookings.</p>
-            <button className="btn" onClick={loadBookings}><Icon name="retry" size={18} /> Retry</button>
-          </div>
-        ) : bookings.length ? (
+        <h2 id="bookings-title">Your bookings <span className="count">{bookings.length}</span></h2>
+        {bookings.length ? (
           <ul className="booking-list">
             {[...bookings].reverse().map((b) => <li key={String(b.id)}><BookingItem booking={b} /></li>)}
           </ul>
         ) : (
-          <p className="side-empty">Confirmed bookings appear here.</p>
+          <p className="side-empty">Your confirmed bookings will appear here.</p>
         )}
-        <div className="explain">
-          <p>
-            <strong className="explain-lead">What&apos;s happening?</strong> Each reply runs an <b>agent loop</b>: the model picks a tool, the Python backend runs it, and the result goes
-            back to the model until it can answer you. Open a step to see the exact input and output.
-          </p>
-        </div>
       </aside>
     </main>
   );
 }
 
-function ToolSteps({ tools, defaultOpen }: { tools: ToolEvent[]; defaultOpen: boolean }) {
-  return (
-    <div className="steps">
-      <p className="steps-title">{tools.length} tool {tools.length === 1 ? "call" : "calls"}</p>
-      {tools.map((t, i) => (
-        <details key={i} className={`step ${t.is_error ? "fail" : "ok"}`} open={defaultOpen}>
-          <summary>
-            <span className="step-mark"><Icon name={t.is_error ? "alert" : "check"} size={14} /></span>
-            <span className="step-label">{TOOL_LABELS[t.name] ?? t.name}</span>
-            <code translate="no">{t.name}</code>
-            <span className="chev"><Icon name="chevron" size={18} /></span>
-          </summary>
-          <div className="step-body">
-            <span>Input</span>
-            <pre>{JSON.stringify(t.args, null, 2)}</pre>
-            <span>{t.is_error ? "Error" : "Output"}</span>
-            <pre>{typeof t.result === "string" ? t.result : JSON.stringify(t.result, null, 2)}</pre>
-          </div>
-        </details>
-      ))}
-    </div>
-  );
-}
 
 function bookingLines(b: Booking) {
   return b.doctor

@@ -1,6 +1,6 @@
 ---
 name: smartData Booking Agent
-description: Training demo of a tool-using booking agent, styled in the smartData brand.
+description: Customer-facing chat booking for a clinic and a flower shop, in the smartData brand.
 colors:
   ink: "#1a202c"
   muted: "#4a5361"
@@ -86,15 +86,15 @@ components:
 # Design System: smartData Booking Agent
 
 ## Overview
-**Creative North Star: "The Open Workbench"**
+**Creative North Star: "The Clear Counter"**
 
-The agent's work is laid out on the bench for everyone to see. Tool calls, their inputs and their outputs are content, not debug output, and the confirmed booking is the finished piece at the end of the bench. The surface is plain white so it projects well, the smartData red marks the brand and the primary action, and each sample business brings one accent of its own.
+A clean counter where the customer states what they need and leaves with a confirmed booking. Nothing technical is on the counter; the confirmed booking is the finished piece. The surface is plain white so it projects well, the smartData red marks the brand and the primary action, and each sample business brings one accent of its own.
 
 Rejected on purpose: gradients, glow, glass, emoji icons, eyebrow labels, cards nested in cards, and a border plus a wide soft shadow on the same box.
 
 **Key Characteristics:**
 - Flat surfaces separated by 1px lines and one tinted side panel; no decorative shadows.
-- Poppins everywhere except code and data, which use the system monospace.
+- Poppins everywhere except confirmation numbers, which use the system monospace.
 - One accent per surface: smartData red (landing, flower shop) or clinic teal.
 - Every control is at least 44px tall and has hover, focus-visible, active and disabled states.
 
@@ -111,21 +111,21 @@ A neutral ink-on-white base with a single active accent per surface.
 - **Ink** (#1a202c): body text and headings.
 - **Slate** (#4a5361): secondary text; about 8:1 on white.
 - **Line** (#e2e5ea) and **Strong Line** (#c9ced6): dividers and control borders.
-- **Bench** (#f5f6f8): agent bubbles, code blocks, the bookings panel.
+- **Bench** (#f5f6f8): assistant bubbles and the bookings panel.
 
 ### Named Rules
 **The One Accent Rule.** A surface shows one accent only, set by its `theme-*` class through `--accent`, `--accent-deep`, `--accent-soft` and `--accent-ink`.
 **The Tinted Ink Rule.** Text on a coloured tint uses that hue's ink token, never grey.
 
 ## Typography
-**Body and display:** Poppins (self-hosted by `next/font`). **Code and data:** the system monospace, for tool names, JSON and booking IDs only.
+**Body and display:** Poppins (self-hosted by `next/font`). **Data:** the system monospace, for confirmation numbers only.
 
 ### Hierarchy
 - **Display** (700, clamp 36–60px, 1.08, -0.03em): the landing heading only.
 - **Title** (600, 24px): the chat header; 22px for card titles and confirmation headings.
 - **Section** (600, 18px): sidebar headings and the wordmark.
 - **Body** (400, 16px, 1.6): messages and copy; lead text at 18px.
-- **Label** (500–600, 14px): buttons, chips, tool names, meta lines. Nothing renders below 14px.
+- **Label** (500–600, 14px): buttons, chips, meta lines. Nothing renders below 14px.
 
 ## Layout
 - The landing page is a 1040px left-aligned column with a two-up business choice grid (`minmax(300px, 1fr)`).
@@ -138,13 +138,12 @@ A neutral ink-on-white base with a single active accent per surface.
 Flat. There are no box shadows. Depth comes from 1px lines, the tinted bookings panel, and the green confirmation tint.
 
 ## Shapes
-Radii are 8px (code blocks), 12px (controls, steps, bookings) and 16px (choices, bubbles, composer). Chips and counts are pills. Borders are always full; never a one-sided bar.
+Radii are 8px (small tags), 12px (controls, bookings) and 16px (choices, bubbles, composer). Chips and counts are pills. Borders are always full; never a one-sided bar.
 
 ## Components
-- **Choice card:** a business picker showing its icon, name, tagline and the real tool chain in code chips. Hover tints with the accent; pressed scales to 0.985.
-- **Tool steps:** a bordered list headed "N tool calls". Each row shows a check or alert mark, a plain label, the tool name and a rotating chevron. The latest reply's steps start open.
+- **Choice card:** a business picker showing its icon, name and tagline. Hover tints with the accent; pressed scales to 0.985.
 - **Confirmation:** a green tint with a full border, a check-circle icon, a 22px "Appointment booked" / "Order placed" heading and a large monospace ID.
-- **Composer:** a bordered field with an accent border and outline on focus. Send turns into Stop while the agent is working.
+- **Composer:** a bordered field with an accent border and outline on focus. Send turns into Stop while the assistant is checking.
 - **Buttons:** 44px tall. Secondary buttons are white with a strong border; ghost buttons are text only. Pressed scales to 0.97 over 160ms with `cubic-bezier(0.23, 1, 0.32, 1)`.
 
 ## Do's and Don'ts
@@ -154,5 +153,6 @@ Radii are 8px (code blocks), 12px (controls, steps, bookings) and 16px (choices,
 - **Do** keep colour and opacity changes under reduced motion and drop movement.
 ### Don't:
 - **Don't** use emoji or unicode glyphs as icons.
+- **Don't** show technical details (tool names, JSON, model or provider names, raw errors) to customers.
 - **Don't** put a label above a heading, or a coloured bar down one side of a box.
 - **Don't** use `transition: all` or UI motion longer than 300ms. The landing heading reveal is the one exception, and it plays once per page load.
