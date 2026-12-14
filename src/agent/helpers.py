@@ -181,6 +181,17 @@ def validate_domain_slots(
         if key in allowed_fields and val not in (None, ""):
             slots[key] = val
 
+    if intent == "hotel_booking" and not switched_domain and prev_slots:
+        prev_ci = str(prev_slots.get("check_in_date") or "").strip()
+        inc_ci = str(incoming_slots.get("check_in_date") or "").strip()
+        inc_co = str(incoming_slots.get("check_out_date") or "").strip()
+        if prev_ci and inc_ci and inc_co and inc_ci == inc_co and inc_ci != prev_ci:
+            try:
+                if date.fromisoformat(inc_co) > date.fromisoformat(prev_ci):
+                    slots["check_in_date"] = prev_ci
+            except ValueError:
+                pass
+
     for field_name in list(slots.keys()):
         if slots[field_name] in (None, ""):
             slots.pop(field_name, None)

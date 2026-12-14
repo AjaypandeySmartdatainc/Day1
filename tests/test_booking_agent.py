@@ -1128,3 +1128,121 @@ def test_clinical_graph_flow_with_disease_and_offline_fallback_links(monkeypatch
     assert res["booking_status"] == "completed"
     assert res["booking_result"]["confirmation_id"].startswith("CLN-")
     assert len(res["booking_result"]["clinical_options"]) == 3
+
+
+def test_hotel_preserves_checkin_when_llm_duplicates_checkout_and_uses_inr(monkeypatch) -> None:
+    import httpx
+
+    class _OfflineClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url: str, params=None):
+            raise httpx.ConnectError("offline test")
+
+    monkeypatch.setattr("agent.services.httpx.Client", _OfflineClient)
+
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "request_slots_tool",
+                    {
+                        "intent": "hotel_booking",
+                        "known_slots": [
+                            {"name": "location", "value": "delhi"},
+                            {"name": "check_in_date", "value": "2026-12-24"},
+                        ],
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "delhi",
+                        "check_in_date": "2026-12-26",
+                        "check_out_date": "2026-12-26",
+                        "guests": 1,
+                        "preference": "Low Price",
+                    },
+                    "c2",
+                ),
+            ]
+        )
+    )
+    graph = build_graph(model=model)
+    cfg = {"configurable": {"thread_id": "test-dup-checkout-inr"}}
+
+    graph.invoke(_initial_state("delhi 24th"), cfg)
+    intr1 = _pending_interrupt(graph, cfg)
+    assert intr1["type"] == "slot_filling"
+    assert "((" not in intr1["question"]
+    assert "Low Price, Popular" not in intr1["question"]
+
+    graph.invoke(
+        Command(resume="Check-out Date: 2026-12-26, Guests: 1, Hotel Price Tier: Low Price"),
+        cfg,
+    )
+    intr_sel = _pending_interrupt(graph, cfg)
+    assert intr_sel["type"] == "hotel_selection"
+    hotels = intr_sel["hotels"]
+    assert hotels[0]["nights"] == 2
+    assert hotels[0]["currency"] == "INR"
+    assert hotels[0]["price_display"].startswith("₹")
+    assert "$" not in hotels[0]["price_display"]
+    assert "Delhi" in hotels[0]["name"]
+
+    snapshot_slots = graph.get_state(cfg).values["slots"]
+    assert snapshot_slots["check_in_date"] == "2026-12-24"
+    assert snapshot_slots["check_out_date"] == "2026-12-26"
+
+
+def test_prices_formatted_in_rupees_across_domains(monkeypatch) -> None:
+    import httpx
+    from agent.services import (
+        _format_inr,
+        search_web_clinical_options,
+        search_web_flights,
+        search_web_hotels,
+    )
+
+    class _OfflineClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url: str, params=None):
+            raise httpx.ConnectError("offline test")
+
+    monkeypatch.setattr("agent.services.httpx.Client", _OfflineClient)
+
+    assert _format_inr(2500) == "₹2,500"
+    assert _format_inr(125000) == "₹1,25,000"
+
+    hotels_res = search_web_hotels("delhi", "2026-12-24", "2026-12-26", guests=1, preference="Low Price")
+    for h in hotels_res["hotels"]:
+        assert h["currency"] == "INR"
+        assert "₹" in h["price_display"]
+        assert "$" not in h["price_display"]
+
+    flights_res = search_web_flights("Delhi", "Mumbai", "2026-12-24", cabin_class="Economy", passengers=2)
+    for f in flights_res["flights"]:
+        assert f["currency"] == "INR"
+        assert "₹" in f["price_display"]
+        assert "$" not in f["price_display"]
+
+    clinical_res = search_web_clinical_options("Cardiology", "2026-12-24", location="Delhi")
+    for doc in clinical_res["clinical_options"]:
+        assert doc["consultation_fee"].startswith("₹")
+        assert "$" not in doc["consultation_fee"]

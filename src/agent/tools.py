@@ -250,7 +250,10 @@ def request_slots_tool(
     updates["slot_attempts"] = attempts + 1
     updates["messages"] = [
         ToolMessage(
-            content=f"User replied for {batch}: {reply_str}",
+            content=(
+                f"User replied for {batch}: {reply_str}. "
+                f"Current validated slots (preserve unless changed): {json.dumps(slots)}"
+            ),
             tool_call_id=runtime.tool_call_id,
             name="request_slots_tool",
         )

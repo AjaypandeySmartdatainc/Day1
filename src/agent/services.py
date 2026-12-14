@@ -195,6 +195,23 @@ def book_hotel_room(slots: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _format_inr(amount: int) -> str:
+    """Format an integer amount in Indian Rupees with Indian digit grouping."""
+    sign = "-" if amount < 0 else ""
+    digits = str(abs(int(amount)))
+    if len(digits) <= 3:
+        return f"{sign}₹{digits}"
+    last_three = digits[-3:]
+    rest = digits[:-3]
+    groups = []
+    while len(rest) > 2:
+        groups.append(rest[-2:])
+        rest = rest[:-2]
+    if rest:
+        groups.append(rest)
+    return f"{sign}₹{','.join(reversed(groups))},{last_three}"
+
+
 def _build_hotel_provider_links(
     location: str,
     check_in_date: str,
@@ -246,31 +263,34 @@ def search_web_hotels(
         )
         return fallback_links[idx % len(fallback_links)]
 
+    display_location = (
+        location.strip().title() if location.strip().islower() else location.strip()
+    )
     raw_hotels = [
         {
             "hotel_id": "HTL-BUDGET",
-            "name": f"City Comfort Inn {location}",
-            "area": f"Central {location}",
+            "name": f"City Comfort Inn {display_location}",
+            "area": f"Central {display_location}",
             "rating": 4.2,
-            "price_per_night": 55,
+            "price_per_night": 2500,
             "tag": "Low Price",
             "amenities": ["Free Wi-Fi", "Breakfast Included", "AC"],
         },
         {
             "hotel_id": "HTL-POPULAR",
-            "name": f"Parkland Regency {location}",
-            "area": f"{location} Business District",
+            "name": f"Parkland Regency {display_location}",
+            "area": f"{display_location} Business District",
             "rating": 4.7,
-            "price_per_night": 115,
+            "price_per_night": 6500,
             "tag": "Most Popular",
             "amenities": ["Pool", "Free Wi-Fi", "Gym", "24h Check-in"],
         },
         {
             "hotel_id": "HTL-LUXURY",
-            "name": f"The Grand Imperial {location}",
-            "area": f"{location} Downtown",
+            "name": f"The Grand Imperial {display_location}",
+            "area": f"{display_location} Downtown",
             "rating": 4.9,
-            "price_per_night": 240,
+            "price_per_night": 16500,
             "tag": "High Price / Luxury",
             "amenities": ["Spa", "Rooftop Dining", "Airport Shuttle", "Suite Access"],
         },
@@ -282,14 +302,18 @@ def search_web_hotels(
     elif "high" in pref_lower or "lux" in pref_lower:
         raw_hotels.sort(key=lambda x: x["price_per_night"], reverse=True)
     elif "mid" in pref_lower:
-        raw_hotels.sort(key=lambda x: abs(x["price_per_night"] - 115))
+        raw_hotels.sort(key=lambda x: abs(x["price_per_night"] - 6500))
     else:
         raw_hotels.sort(key=lambda x: x["rating"], reverse=True)
 
     for idx, hotel in enumerate(raw_hotels):
         hotel["nights"] = nights
+        hotel["currency"] = "INR"
         hotel["total_price"] = hotel["price_per_night"] * nights
-        hotel["price_display"] = f"${hotel['total_price']} (${hotel['price_per_night']}/night)"
+        hotel["price_display"] = (
+            f"{_format_inr(hotel['total_price'])} "
+            f"({_format_inr(hotel['price_per_night'])}/night)"
+        )
         hotel["url"] = _hotel_link(idx, hotel["name"])
         hotel["label"] = (
             f"{hotel['name']} · ★ {hotel['rating']} · {hotel['price_display']}"
@@ -459,7 +483,7 @@ def search_web_clinical_options(
             "specialty": specialty,
             "disease_focus": disease_query,
             "rating": 4.9,
-            "consultation_fee": "$45",
+            "consultation_fee": "₹1,200",
             "available_slots": open_slots,
             "tag": "Top Match",
         },
@@ -470,7 +494,7 @@ def search_web_clinical_options(
             "specialty": specialty,
             "disease_focus": disease_query,
             "rating": 4.8,
-            "consultation_fee": "$40",
+            "consultation_fee": "₹1,000",
             "available_slots": ["10:00 AM", "01:30 PM", "04:45 PM"],
             "tag": "Multi-Specialty Hospital",
         },
@@ -481,7 +505,7 @@ def search_web_clinical_options(
             "specialty": specialty,
             "disease_focus": disease_query,
             "rating": 4.7,
-            "consultation_fee": "$35",
+            "consultation_fee": "₹800",
             "available_slots": ["09:00 AM", "12:15 PM", "05:30 PM"],
             "tag": "Value Care",
         },
@@ -652,7 +676,7 @@ def search_web_flights(
         "first": 4.0,
     }
     mult = cabin_multipliers.get(cabin_class.lower(), 1.0)
-    base_fares = [115, 148, 185]
+    base_fares = [4500, 6200, 7800]
 
     raw_options = [
         {
@@ -708,8 +732,12 @@ def search_web_flights(
         url, source_name = _flight_link(idx)
         opt["url"] = url
         opt["source_name"] = source_name
+        opt["currency"] = "INR"
         opt["total_price"] = opt["price_per_passenger"] * passengers
-        opt["price_display"] = f"~${opt['total_price']} (${opt['price_per_passenger']}/pax est.)"
+        opt["price_display"] = (
+            f"~{_format_inr(opt['total_price'])} "
+            f"({_format_inr(opt['price_per_passenger'])}/pax est.)"
+        )
         opt["duration_display"] = f"{opt['duration_minutes'] // 60}h {opt['duration_minutes'] % 60}m"
         opt["label"] = (
             f"{opt['airline']} {opt['flight_id']} · {opt['departure_time']}-{opt['arrival_time']} "

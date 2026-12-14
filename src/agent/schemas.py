@@ -210,7 +210,7 @@ class HotelBookingSlots(BaseModel):
         check_in = date.fromisoformat(str(check_in_raw))
         check_out = date.fromisoformat(value)
         if check_out <= check_in:
-            raise ValueError("check-out date must be after check-in date")
+            raise ValueError(f"check-out date must be after check-in date ({check_in_raw})")
         return value
 
 
@@ -330,8 +330,8 @@ DOMAIN_REGISTRY: dict[str, DomainSpec] = {
             "check_in_date": "check-in date",
             "check_out_date": "check-out date",
             "guests": "number of guests",
-            "preference": "hotel price tier (Low Price, Popular, Mid-Range, High Price)",
-            "room_type": "preferred room type (standard, deluxe, suite)",
+            "preference": "hotel price tier",
+            "room_type": "preferred room type",
             "selected_hotel": "selected hotel",
         },
     ),
@@ -367,8 +367,8 @@ DOMAIN_REGISTRY: dict[str, DomainSpec] = {
             "origin": "departure city or airport",
             "destination": "destination city or airport",
             "departure_date": "departure date",
-            "cabin_class": "flight class (Economy, Premium Economy, Business, First)",
-            "preference": "flight preference (Cheapest, Popular, Fastest, Direct)",
+            "cabin_class": "flight class",
+            "preference": "flight preference",
             "passengers": "number of passengers",
             "selected_flight": "selected flight option",
         },

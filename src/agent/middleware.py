@@ -1,5 +1,6 @@
 """LangChain AgentMiddleware components for DB persistence, validation, selection, and confirmation."""
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -94,13 +95,19 @@ class SlotValidationMiddleware(AgentMiddleware):
             return handler(request)
 
         state = request.state
+        args = dict(request.tool_call.get("args") or {})
         slots, missing, errors, switched = validate_domain_slots(
             intent,
-            dict(request.tool_call.get("args") or {}),
+            args,
             prev_intent=state.get("intent"),
             prev_slots=state.get("slots"),
         )
         if not missing and not errors:
+            repaired_args = {**args, **{k: v for k, v in slots.items() if k in args}}
+            if repaired_args != args:
+                request = request.override(
+                    tool_call={**request.tool_call, "args": repaired_args}
+                )
             return handler(request)
 
         attempts = 0 if switched else int(state.get("slot_attempts") or 0)
@@ -154,6 +161,7 @@ class SlotValidationMiddleware(AgentMiddleware):
             ToolMessage(
                 content=(
                     f"Slot validation failed or missing for {batch} ({errors or 'missing values'}). "
+                    f"Current validated slots: {json.dumps(slots)}. "
                     f"User replied: {reply_str}. Update the slots and retry."
                 ),
                 tool_call_id=request.tool_call["id"],
