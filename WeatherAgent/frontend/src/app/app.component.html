@@ -1,0 +1,32 @@
+<div class="app">
+  <header>
+    <div>
+      <h1>🌦️ Weather Agent</h1>
+      <p>Angular + .NET + Microsoft Agent Framework</p>
+    </div>
+    <div class="right">
+      <span *ngIf="mode" class="badge" [class.demo]="mode === 'demo'">
+        {{ mode === 'agent' ? 'AI agent' : 'Demo mode (no API key)' }}
+      </span>
+      <button class="link" (click)="newChat()">New chat</button>
+    </div>
+  </header>
+
+  <div class="chat" #chatBox>
+    <div *ngFor="let m of messages" class="msg" [class.user]="m.from === 'user'">
+      <div class="bubble">{{ m.text }}</div>
+    </div>
+    <div *ngIf="loading" class="msg">
+      <div class="bubble typing">Checking the sky…</div>
+    </div>
+  </div>
+
+  <div class="suggestions">
+    <button *ngFor="let s of suggestions" (click)="send(s)" [disabled]="loading">{{ s }}</button>
+  </div>
+
+  <form (ngSubmit)="send()">
+    <input [(ngModel)]="input" name="message" placeholder="e.g. What's the weather in Delhi?" autocomplete="off" />
+    <button type="submit" [disabled]="loading || !input.trim()">Send</button>
+  </form>
+</div>
