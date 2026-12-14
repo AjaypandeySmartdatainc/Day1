@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Booking Assistant</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --surface: #ffffff;
+    --border: #e2e6ea;
+    --text: #1d2733;
+    --muted: #667383;
+    --primary: #0f766e;
+    --primary-hover: #0b5f59;
+    --primary-soft: #e3f3f1;
+    --user-text: #ffffff;
+    --note: #1f7a3d;
+    --note-bg: #e7f5ec;
+    --error: #b42318;
+    --error-bg: #fdecea;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11161c;
+      --surface: #1a2129;
+      --border: #2a333d;
+      --text: #e6ebf0;
+      --muted: #94a1af;
+      --primary: #2bb3a6;
+      --primary-hover: #3cc5b8;
+      --primary-soft: #16302e;
+      --user-text: #08201e;
+      --note: #6fd394;
+      --note-bg: #16291e;
+      --error: #ff8a80;
+      --error-bg: #3a1d1b;
+      --shadow: none;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  button { font: inherit; cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: 0.55; }
+  :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .bar {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .logo {
+    width: 36px; height: 36px; flex: none;
+    border-radius: 10px;
+    background: var(--primary);
+    display: grid; place-items: center;
+  }
+  .title { flex: 1; min-width: 0; }
+  .title h1 { font-size: 16px; margin: 0; line-height: 1.2; }
+  .title p { margin: 0; font-size: 13px; color: var(--muted); }
+  .badge {
+    font-size: 12px;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 10px;
+    white-space: nowrap;
+  }
+  .ghost {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 12px;
+    white-space: nowrap;
+  }
+  .ghost:hover:not(:disabled) { background: var(--primary-soft); }
+
+  main { flex: 1; overflow-y: auto; }
+  #log {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 20px 16px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .welcome {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+    margin-bottom: 6px;
+  }
+  .welcome h2 { margin: 0 0 4px; font-size: 18px; }
+  .welcome p { margin: 0; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip {
+    background: var(--primary-soft);
+    color: var(--primary);
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-weight: 500;
+  }
+  .chip:hover:not(:disabled) { border-color: var(--primary); }
+
+  .row { display: flex; }
+  .row.user { justify-content: flex-end; }
+  .row.note, .row.status { justify-content: center; }
+  .bubble {
+    max-width: 82%;
+    padding: 10px 14px;
+    border-radius: 14px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .user .bubble {
+    background: var(--primary);
+    color: var(--user-text);
+    border-bottom-right-radius: 4px;
+  }
+  .assistant .bubble {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 4px;
+    box-shadow: var(--shadow);
+  }
+  .note .bubble {
+    background: var(--note-bg);
+    color: var(--note);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 999px;
+  }
+  .error .bubble {
+    background: var(--error-bg);
+    color: var(--error);
+    border: 1px solid currentColor;
+  }
+  .status-text { font-size: 13px; color: var(--muted); font-style: italic; }
+  .status-text::after {
+    content: "";
+    display: inline-block;
+    width: 1.2em;
+    text-align: left;
+    animation: dots 1.2s steps(4, end) infinite;
+  }
+  @keyframes dots {
+    0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; }
+  }
+  .ref {
+    font: 600 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--primary-soft);
+    color: var(--primary);
+    border: 1px dashed var(--primary);
+    border-radius: 6px;
+    padding: 0 6px;
+  }
+  .ref.copied::after { content: " \2713 copied"; font-family: system-ui, sans-serif; font-weight: 500; }
+
+  footer {
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+  form {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 12px 16px 6px;
+    display: flex;
+    gap: 10px;
+    align-items: flex-end;
+  }
+  textarea {
+    flex: 1;
+    resize: none;
+    max-height: 160px;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  textarea:focus { outline: none; border-color: var(--primary); }
+  .send {
+    background: var(--primary);
+    color: var(--user-text);
+    border: none;
+    border-radius: 12px;
+    padding: 10px 18px;
+    font-weight: 600;
+  }
+  .send:hover:not(:disabled) { background: var(--primary-hover); }
+  .hint {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 0 16px 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  @media (max-width: 560px) {
+    .badge { display: none; }
+    .bubble { max-width: 92%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .status-text::after { animation: none; content: "..."; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="logo" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+    </div>
+    <div class="title">
+      <h1>Booking Assistant</h1>
+      <p>Clinic appointments &middot; Flower orders</p>
+    </div>
+    <span class="badge" id="model" hidden></span>
+    <button class="ghost" id="new-chat" type="button">New chat</button>
+  </div>
+</header>
+
+<main id="scroller">
+  <div id="log" role="log" aria-live="polite" aria-label="Conversation"></div>
+</main>
+
+<footer>
+  <form id="composer">
+    <textarea id="message" rows="1" maxlength="2000" placeholder="Type your message..." autocomplete="off" aria-label="Message"></textarea>
+    <button class="send" id="send" type="submit">Send</button>
+  </form>
+  <p class="hint">Enter to send &middot; Shift+Enter for a new line &middot; Click a reference number to copy it</p>
+</footer>
+
+<script>
+"use strict";
+
+const SUGGESTIONS = [
+  ["Book a doctor's appointment", "I'd like to book a doctor's appointment."],
+  ["Send flowers", "I'd like to send some flowers."],
+  ["Check my booking", "I want to check the details of my booking."],
+  ["Reschedule or cancel", "I need to reschedule or cancel a booking."],
+];
+const PROVIDER_NAMES = { gemini: "Gemini", anthropic: "Claude" };
+const REFERENCE = /\b(?:APT|FLR)-\d{8}-[0-9A-F]{6}\b/g;
+
+const scroller = document.getElementById("scroller");
+const log = document.getElementById("log");
+const form = document.getElementById("composer");
+const input = document.getElementById("message");
+const sendButton = document.getElementById("send");
+const newChatButton = document.getElementById("new-chat");
+const modelBadge = document.getElementById("model");
+let busy = false;
+
+// The conversation survives a page reload (but not closing the tab).
+const store = {
+  get id() { return sessionStorage.getItem("booking.conversationId"); },
+  set id(value) {
+    if (value) sessionStorage.setItem("booking.conversationId", value);
+    else sessionStorage.removeItem("booking.conversationId");
+  },
+  get history() {
+    try { return JSON.parse(sessionStorage.getItem("booking.history")) || []; } catch { return []; }
+  },
+  set history(value) { sessionStorage.setItem("booking.history", JSON.stringify(value)); },
+};
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function scrollDown() {
+  scroller.scrollTop = scroller.scrollHeight;
+}
+
+function welcomeCard() {
+  const card = el("section", "welcome");
+  card.append(
+    el("h2", null, "Hi! How can I help?"),
+    el("p", null, "I can book clinic appointments and flower deliveries, and check, reschedule or cancel ones you've already made."),
+  );
+  if (store.history.length === 0) {
+    const chips = el("div", "chips");
+    for (const [label, text] of SUGGESTIONS) {
+      const chip = el("button", "chip", label);
+      chip.type = "button";
+      chip.addEventListener("click", () => send(text));
+      chips.append(chip);
+    }
+    card.append(chips);
+  }
+  return card;
+}
+
+// Text is only ever added as text nodes, never as HTML.
+function withReferences(container, text) {
+  let last = 0;
+  for (const match of text.matchAll(REFERENCE)) {
+    container.append(text.slice(last, match.index));
+    const ref = el("button", "ref", match[0]);
+    ref.type = "button";
+    ref.title = "Copy reference number";
+    ref.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(match[0]);
+        ref.classList.add("copied");
+        setTimeout(() => ref.classList.remove("copied"), 1500);
+      } catch { /* clipboard not available */ }
+    });
+    container.append(ref);
+    last = match.index + match[0].length;
+  }
+  container.append(text.slice(last));
+}
+
+function bubble(role, text) {
+  const row = el("div", `row ${role}`);
+  const box = el("div", "bubble");
+  if (role === "assistant") withReferences(box, text);
+  else box.textContent = text;
+  row.append(box);
+  return row;
+}
+
+function add(role, text) {
+  store.history = [...store.history, { role, text }];
+  log.append(bubble(role, text));
+  scrollDown();
+}
+
+function render() {
+  log.replaceChildren(welcomeCard(), ...store.history.map((m) => bubble(m.role, m.text)));
+  scrollDown();
+}
+
+function showStatus() {
+  const row = el("div", "row status");
+  const text = el("span", "status-text", "Thinking");
+  row.append(text);
+  log.append(row);
+  scrollDown();
+  return {
+    set(value) { text.textContent = value; scrollDown(); },
+    remove() { row.remove(); },
+  };
+}
+
+function setBusy(value) {
+  busy = value;
+  sendButton.disabled = value;
+  newChatButton.disabled = value;
+  for (const chip of log.querySelectorAll(".chip")) chip.disabled = value;
+}
+
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+async function readEvents(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    let newline;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (line) onEvent(JSON.parse(line));
+    }
+    if (done) return;
+  }
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  setBusy(true);
+  log.querySelector(".chips")?.remove();
+  add("user", text);
+  input.value = "";
+  autosize();
+  const status = showStatus();
+  let answered = false;
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation_id: store.id, message: text }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || `The server answered with status ${response.status}.`);
+    }
+    await readEvents(response, (event) => {
+      switch (event.type) {
+        case "conversation":
+          if (event.new && store.id) add("note", "The assistant was restarted, so this is a new conversation.");
+          store.id = event.conversation_id;
+          break;
+        case "progress":
+          status.set(capitalize(event.text));
+          break;
+        case "done":
+          add("note", `✓ ${capitalize(event.text)}`);
+          break;
+        case "reply":
+          add("assistant", event.text);
+          answered = true;
+          break;
+        case "error":
+          add("error", event.text);
+          answered = true;
+          break;
+      }
+    });
+    if (!answered) add("error", "The connection closed before the assistant answered. Please try again.");
+  } catch (error) {
+    add("error", error instanceof TypeError
+      ? "Can't reach the booking assistant. Is the server still running?"
+      : error.message);
+  } finally {
+    status.remove();
+    setBusy(false);
+    input.focus();
+  }
+}
+
+function autosize() {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  send(input.value);
+});
+input.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+input.addEventListener("input", autosize);
+
+newChatButton.addEventListener("click", () => {
+  if (busy) return;
+  const previous = store.id;
+  store.id = null;
+  store.history = [];
+  render();
+  input.focus();
+  if (previous) {
+    fetch("/api/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation_id: previous }),
+    }).catch(() => {});
+  }
+});
+
+fetch("/api/info")
+  .then((response) => response.json())
+  .then((info) => {
+    modelBadge.textContent = `${PROVIDER_NAMES[info.provider] || info.provider} · ${info.model}`;
+    modelBadge.hidden = false;
+  })
+  .catch(() => {});
+
+render();
+input.focus();
+</script>
+</body>
+</html>

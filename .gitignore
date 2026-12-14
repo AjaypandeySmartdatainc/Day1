@@ -1,0 +1,31 @@
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Packaging
+build/
+dist/
+*.egg-info/
+
+# API keys and local settings: never commit these
+.env
+.env.*
+# ...except the template, which has no real keys
+!.env.example
+
+# Demo database: holds the bookings and orders made while testing (names, phone numbers, addresses)
+*.db
+*.db-journal
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
