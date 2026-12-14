@@ -1,0 +1,133 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: #f6f5fd;
+  color: #1c1c3a;
+  -webkit-font-smoothing: antialiased;
+}
+
+// Markdown rendered into assistant cards via [innerHTML]. These elements are
+// created outside Angular's view encapsulation, so their styles live here.
+.card__content {
+  font-size: 1.05rem;
+  line-height: 1.65;
+  word-break: break-word;
+
+  p {
+    margin: 0 0 12px;
+  }
+
+  > :last-child {
+    margin-bottom: 0;
+  }
+
+  .md-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 16px 0 8px;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: #4e2fd6;
+
+    &::before {
+      content: '✦';
+      font-size: 1.1rem;
+    }
+  }
+
+  ul,
+  ol {
+    list-style: none;
+    margin: 0 0 12px;
+    padding: 0;
+
+    li {
+      position: relative;
+      padding-left: 40px;
+      margin: 6px 0;
+    }
+  }
+
+  ul li::before {
+    content: '✓';
+    position: absolute;
+    left: 4px;
+    top: 0.25em;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #5b3fe0;
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 20px;
+    text-align: center;
+  }
+
+  ol {
+    counter-reset: md-ol;
+
+    li {
+      counter-increment: md-ol;
+
+      &::before {
+        content: counter(md-ol);
+        position: absolute;
+        left: 2px;
+        top: 0.2em;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: #5b3fe0;
+        color: #fff;
+        font-size: 0.8rem;
+        font-weight: 600;
+        line-height: 24px;
+        text-align: center;
+      }
+    }
+  }
+
+  strong {
+    font-weight: 600;
+  }
+
+  code {
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: rgba(91, 63, 224, 0.1);
+    font-family: 'Cascadia Code', Consolas, monospace;
+    font-size: 0.9em;
+  }
+
+  pre {
+    margin: 0 0 12px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: #16172f;
+    color: #e6e6ff;
+    overflow-x: auto;
+
+    code {
+      padding: 0;
+      background: none;
+      color: inherit;
+    }
+  }
+}
+
+.dark .card__content .md-heading {
+  color: #b6a8ff;
+}
