@@ -71,7 +71,7 @@ The agent graph is assembled in `build_graph()` (`src/agent/graph.py`) using `fr
   - `HotelSelectionMiddleware`: Pauses in `before_model` after `check_hotel_availability` so the user can pick a hotel card without re-running the search.
   - `BookingConfirmationMiddleware`: Intercepts booking tools in `wrap_tool_call` for explicit human confirmation (`confirm`, `edit`, or `cancel`) before side effects execute.
   - `CompletionMiddleware`: Short-circuits completed/cancelled turns cleanly and captures plain-text out-of-scope responses.
-- **SQLite Persistence (`src/agent/db.py`)**: Custom `SqliteCheckpointSaver` backed by `BookingDatabase`.
+- **SQLite Persistence (`src/agent/db.py` & `src/agent/models.py`)**: SQLAlchemy 2.0 ORM models (`User`, `Thread`, `Message`, `Booking`, `SearchHistory`, `CheckpointRecord`, `CheckpointBlob`, `CheckpointWrite`) and a custom `SqliteCheckpointSaver` backed by `BookingDatabase`.
 
 ---
 
@@ -131,11 +131,12 @@ Implemented in `src/web/app.py`, `src/web/templates/index.html`, `src/web/static
 │   ├── cli.py                # Interactive terminal runner
 │   ├── agent/
 │   │   ├── __init__.py
-│   │   ├── db.py             # SQLite BookingDatabase store & SqliteCheckpointSaver
+│   │   ├── db.py             # SQLAlchemy ORM BookingDatabase & SqliteCheckpointSaver
 │   │   ├── graph.py          # langchain.agents.create_agent assembly & interrupt helpers
 │   │   ├── helpers.py        # Slot validation, tap controls, summaries, SQLite sync
 │   │   ├── llm.py            # Gemini ChatGoogleGenerativeAI factory & confirmation parser
 │   │   ├── middleware.py     # AgentMiddleware stack (DB sync, validation, selection, confirm)
+│   │   ├── models.py         # SQLAlchemy 2.0 ORM declarative models
 │   │   ├── prompts.py        # System prompt builder for create_agent and confirmation
 │   │   ├── schemas.py        # Pydantic slot models, SlotEntry, DOMAIN_REGISTRY
 │   │   ├── services.py       # Booking handlers, DuckDuckGo search, Open-Meteo weather
