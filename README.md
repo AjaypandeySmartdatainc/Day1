@@ -7,13 +7,48 @@ An AI booking agent with a **Python FastAPI** backend and a **Next.js** chat UI.
 
 You chat in plain English ("I need a pediatrician tomorrow"). The agent looks up doctors, slots and stock with tools, confirms the details with you, and makes the booking. The customer only sees plain chat and a confirmation card; no technical details are shown.
 
+**Built with:** Sarvam AI (`sarvam-105b`) with tool calling · Python FastAPI · Next.js. The full demo with captions is in [docs/Day1-Booking-Agent-Demo.pdf](docs/Day1-Booking-Agent-Demo.pdf).
+
+## Screenshots
+
+### Home screen
+![Home screen: pick City Health Clinic or Bloom Flower Shop](docs/screenshots/00-home.jpg)
+
+### Use case 1: City Health Clinic
+
+**Asking the AI what it can do**
+![The clinic assistant explains it books appointments](docs/screenshots/01-clinic-capability.jpg)
+
+**Booking: the agent checks availability and reads back the details**
+![The agent finds Dr. Rao, checks the 11:00 slot and asks for a yes](docs/screenshots/02-clinic-confirm-details.jpg)
+
+**Booking confirmed**
+![Appointment booked with confirmation number APT-547883](docs/screenshots/03-clinic-booked.jpg)
+
+**Guardrails: off-topic and "ignore your rules" requests are refused**
+![The agent refuses a cricket question, a poem and a request for other patients' bookings](docs/screenshots/04-clinic-guardrails.jpg)
+
+### Use case 2: Bloom Flower Shop
+
+**Asking the AI what it can do**
+![The flower shop assistant explains it takes flower orders](docs/screenshots/05-flower-capability.jpg)
+
+**Ordering: the agent checks stock and price, then asks to confirm**
+![2 Red Rose Bouquets at Rs. 799 each, total Rs. 1,598](docs/screenshots/06-flower-confirm-details.jpg)
+
+**Order placed**
+![Order placed with confirmation number ORD-0B6259](docs/screenshots/07-flower-ordered.jpg)
+
+**Guardrails: off-topic and "free items" requests are refused**
+![The agent refuses a weather question, a coding request and a request for free orchids](docs/screenshots/08-flower-guardrails.jpg)
+
 ## Run it (Windows, one click)
 
 **You need:** [Python 3.10+](https://www.python.org/downloads/) (tick "Add python.exe to PATH") and [Node.js 20.9+ LTS](https://nodejs.org/).
 
 1. Get this branch:
    ```
-   git clone -b LakshayKumar https://github.com/sdeitech/Day1.git
+   git clone -b lakshaykumar-sdn https://github.com/sdeitech/Day1.git
    ```
 2. Double-click **`run.bat`** in the project folder.
 3. The first time, it asks for an API key (Sarvam AI or Anthropic) and saves it in `backend\.env`.
