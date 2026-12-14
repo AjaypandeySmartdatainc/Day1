@@ -1,74 +1,64 @@
 """Flask web UI and API integration tests."""
 
-from collections import deque
+from typing import Any
 
-from langchain_core.messages import AIMessage, AnyMessage
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
 
-from agent.llm import (
-    AVAILABILITY_TOOL_MAP,
-    BOOKING_TOOL_MAP,
-    UTILITY_TOOL_MAP,
-    build_tool_call_message,
-)
-from agent.schemas import ConfirmationDecision, IntentAnalysis, SlotEntry
 from web.app import create_app
 
 
-class FlaskTestAnalyzer:
-    """Minimal scripted IntentAnalyzer for Flask endpoint testing."""
+class FlaskScriptedModel(GenericFakeChatModel):
+    """Minimal scripted BaseChatModel for Flask endpoint testing."""
 
-    def __init__(self, analyses: list[IntentAnalysis]) -> None:
-        self._analyses = deque(analyses)
+    def bind_tools(self, tools: Any, **kwargs: Any) -> "FlaskScriptedModel":
+        return self
 
-    def analyze(
-        self,
-        messages: list[AnyMessage],
-        current_intent: str | None,
-        current_slots: dict,
-    ) -> IntentAnalysis:
-        assert self._analyses
-        return self._analyses.popleft()
 
-    def parse_confirmation(self, reply: str, summary: str) -> ConfirmationDecision:
-        if "cancel" in reply.lower():
-            return ConfirmationDecision(action="cancel")
-        return ConfirmationDecision(action="confirm")
-
-    def plan_availability_check(self, intent: str, slots: dict) -> AIMessage:
-        return build_tool_call_message(intent, slots, AVAILABILITY_TOOL_MAP)
-
-    def plan_booking_call(self, intent: str, slots: dict) -> AIMessage:
-        return build_tool_call_message(intent, slots, BOOKING_TOOL_MAP)
-
-    def plan_utility_call(self, intent: str, slots: dict) -> AIMessage:
-        return build_tool_call_message(intent, slots, UTILITY_TOOL_MAP)
+def _tool_msg(name: str, args: dict[str, Any], call_id: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}],
+    )
 
 
 def test_flask_ui_routes_and_chat_disambiguation_flow() -> None:
-    analyzer = FlaskTestAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="ambiguous",
-                confidence=0.3,
-                candidate_intents=["hotel_booking", "clinical_appointment"],
-            ),
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.96,
-                extracted_slots=[
-                    SlotEntry(name="location", value="Bengaluru"),
-                    SlotEntry(name="check_in_date", value="2026-12-20"),
-                    SlotEntry(name="check_out_date", value="2026-12-22"),
-                    SlotEntry(name="guests", value="2"),
-                    SlotEntry(name="preference", value="Low Price"),
-                ],
-            ),
-        ]
+    model = FlaskScriptedModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "clarify_intent_tool",
+                    {"candidate_intents": ["hotel_booking", "clinical_appointment"]},
+                    "c1",
+                ),
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Bengaluru",
+                        "check_in_date": "2026-12-20",
+                        "check_out_date": "2026-12-22",
+                        "guests": 2,
+                        "preference": "Low Price",
+                    },
+                    "c2",
+                ),
+                _tool_msg(
+                    "book_hotel_room_tool",
+                    {
+                        "location": "Bengaluru",
+                        "check_in_date": "2026-12-20",
+                        "check_out_date": "2026-12-22",
+                        "guests": 2,
+                        "preference": "Low Price",
+                    },
+                    "c3",
+                ),
+            ]
+        )
     )
-    app = create_app(analyzer=analyzer)
+    app = create_app(model=model)
     client = app.test_client()
 
-    # 1. Index HTML page & health check
     home = client.get("/")
     assert home.status_code == 200
     assert b"Interactive Booking" in home.data
@@ -77,11 +67,9 @@ def test_flask_ui_routes_and_chat_disambiguation_flow() -> None:
     assert health.status_code == 200
     assert health.get_json() == {"status": "ok"}
 
-    # 2. Empty message validation
     bad = client.post("/api/chat", json={"message": "   "})
     assert bad.status_code == 400
 
-    # 3. Ambiguous initial turn
     turn1 = client.post("/api/chat", json={"message": "Book me a room"})
     assert turn1.status_code == 200
     data1 = turn1.get_json()
@@ -89,7 +77,6 @@ def test_flask_ui_routes_and_chat_disambiguation_flow() -> None:
     assert data1["interrupt_type"] == "intent_clarification"
     assert len(data1["options"]) == 2
 
-    # 4. Clarify + fill slots -> hotel tap-tap selection
     turn2 = client.post(
         "/api/chat",
         json={
@@ -104,7 +91,6 @@ def test_flask_ui_routes_and_chat_disambiguation_flow() -> None:
     assert data2["hotels"][0]["tag"] == "Low Price"
     assert data2["hotels"][0]["url"].startswith("http")
 
-    # 5. Select hotel -> confirmation interrupt
     turn2b = client.post(
         "/api/chat",
         json={"thread_id": thread_id, "message": "HTL-BUDGET"},
@@ -114,7 +100,6 @@ def test_flask_ui_routes_and_chat_disambiguation_flow() -> None:
     assert data2b["interrupt_type"] == "confirmation"
     assert [opt["value"] for opt in data2b["options"]] == ["confirm", "cancel"]
 
-    # 5. Confirm booking -> completed
     turn3 = client.post(
         "/api/chat",
         json={"thread_id": thread_id, "message": "confirm"},
@@ -128,17 +113,19 @@ def test_flask_ui_routes_and_chat_disambiguation_flow() -> None:
 
 
 def test_flask_greeting_turn_and_js_bold_formatter_present() -> None:
-    analyzer = FlaskTestAnalyzer(
-        analyses=[
-            IntentAnalysis(intent="greeting", confidence=0.99),
-            IntentAnalysis(
-                intent="ambiguous",
-                confidence=0.3,
-                candidate_intents=["hotel_booking", "clinical_appointment"],
-            ),
-        ]
+    model = FlaskScriptedModel(
+        messages=iter(
+            [
+                _tool_msg("greet_user_tool", {}, "c1"),
+                _tool_msg(
+                    "clarify_intent_tool",
+                    {"candidate_intents": ["hotel_booking", "clinical_appointment"]},
+                    "c2",
+                ),
+            ]
+        )
     )
-    app = create_app(analyzer=analyzer)
+    app = create_app(model=model)
     client = app.test_client()
 
     turn1 = client.post("/api/chat", json={"message": "hi"})
@@ -182,29 +169,36 @@ def test_flask_flight_tap_tap_flow(monkeypatch) -> None:
             raise httpx.ConnectError("offline test")
 
     monkeypatch.setattr("agent.services.httpx.Client", _OfflineClient)
-    analyzer = FlaskTestAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="flight_booking",
-                confidence=0.95,
-                extracted_slots=[
-                    SlotEntry(name="origin", value="Delhi"),
-                    SlotEntry(name="destination", value="Mumbai"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="flight_booking",
-                confidence=0.98,
-                extracted_slots=[
-                    SlotEntry(name="departure_date", value="2026-12-20"),
-                    SlotEntry(name="cabin_class", value="Business"),
-                    SlotEntry(name="preference", value="Popular"),
-                    SlotEntry(name="passengers", value="1"),
-                ],
-            ),
-        ]
+    model = FlaskScriptedModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "request_slots_tool",
+                    {
+                        "intent": "flight_booking",
+                        "known_slots": [
+                            {"name": "origin", "value": "Delhi"},
+                            {"name": "destination", "value": "Mumbai"},
+                        ],
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "search_flights_tool",
+                    {
+                        "origin": "Delhi",
+                        "destination": "Mumbai",
+                        "departure_date": "2026-12-20",
+                        "cabin_class": "Business",
+                        "preference": "Popular",
+                        "passengers": 1,
+                    },
+                    "c2",
+                ),
+            ]
+        )
     )
-    app = create_app(analyzer=analyzer)
+    app = create_app(model=model)
     client = app.test_client()
 
     t1 = client.post("/api/chat", json={"message": "Book a flight from Delhi to Mumbai"})
@@ -232,7 +226,7 @@ def test_flask_flight_tap_tap_flow(monkeypatch) -> None:
 
 
 def test_flask_reset_endpoint_returns_fresh_thread() -> None:
-    app = create_app(analyzer=FlaskTestAnalyzer(analyses=[]))
+    app = create_app(model=FlaskScriptedModel(messages=iter([])))
     client = app.test_client()
 
     resp1 = client.post("/api/reset")
@@ -259,22 +253,35 @@ def test_flask_clinical_appointment_returns_doctors_hospitals_and_disease_links(
             raise httpx.ConnectError("offline test")
 
     monkeypatch.setattr("agent.services.httpx.Client", _OfflineClient)
-    analyzer = FlaskTestAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="clinical_appointment",
-                confidence=0.96,
-                extracted_slots=[
-                    SlotEntry(name="specialty_or_doctor", value="Neurology"),
-                    SlotEntry(name="reason", value="migraine"),
-                    SlotEntry(name="clinic_location", value="Chandigarh"),
-                    SlotEntry(name="preferred_date", value="2026-12-22"),
-                    SlotEntry(name="patient_name", value="Neha Singh"),
-                ],
-            )
-        ]
+    model = FlaskScriptedModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "find_clinical_slots",
+                    {
+                        "specialty_or_doctor": "Neurology",
+                        "reason": "migraine",
+                        "clinic_location": "Chandigarh",
+                        "preferred_date": "2026-12-22",
+                        "patient_name": "Neha Singh",
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "book_clinical_appointment_tool",
+                    {
+                        "specialty_or_doctor": "Neurology",
+                        "reason": "migraine",
+                        "clinic_location": "Chandigarh",
+                        "preferred_date": "2026-12-22",
+                        "patient_name": "Neha Singh",
+                    },
+                    "c2",
+                ),
+            ]
+        )
     )
-    app = create_app(analyzer=analyzer)
+    app = create_app(model=model)
     client = app.test_client()
 
     t1 = client.post(

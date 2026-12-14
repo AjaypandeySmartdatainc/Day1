@@ -7,12 +7,12 @@ from typing import Any
 from uuid import uuid4
 
 from flask import Flask, jsonify, render_template, request
+from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from agent.db import BookingDatabase, SqliteCheckpointSaver, get_database, use_database
 from agent.graph import build_graph, get_pending_interrupt, make_initial_state
-from agent.llm import IntentAnalyzer
 from agent.schemas import DOMAIN_REGISTRY
 
 
@@ -34,7 +34,7 @@ def _build_ui_options(interrupt_payload: dict[str, Any]) -> list[dict[str, str]]
 
 
 def create_app(
-    analyzer: IntentAnalyzer | None = None,
+    model: str | BaseChatModel | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
     db: BookingDatabase | None = None,
     db_path: str | Path | None = None,
@@ -58,11 +58,11 @@ def create_app(
     graph_lock = threading.Lock()
     state_holder: dict[str, Any] = {
         "graph": build_graph(
-            analyzer=analyzer,
+            model=model,
             checkpointer=active_checkpointer,
             db=active_db,
         )
-        if analyzer is not None
+        if model is not None
         else None
     }
 

@@ -1,10 +1,9 @@
-"""LangGraph state definition for the interactive booking and utility agent."""
+"""Agent state definition extending langchain.agents.AgentState."""
 
-from typing import Annotated, Any, Literal, Optional
-from typing_extensions import TypedDict
+from typing import Any, Literal, Optional
+from typing_extensions import NotRequired
 
-from langchain_core.messages import AnyMessage
-from langgraph.graph.message import add_messages
+from langchain.agents import AgentState as LangChainAgentState
 
 IntentType = Literal[
     "greeting",
@@ -28,23 +27,21 @@ BookingStatus = Literal[
 ]
 
 
-class AgentState(TypedDict):
-    """Shared graph state persisted across conversational turns via checkpointer."""
+class AgentState(LangChainAgentState):
+    """Shared agent state persisted across conversational turns via checkpointer."""
 
-    messages: Annotated[list[AnyMessage], add_messages]
-    intent: Optional[IntentType]
-    intent_confidence: float
-    candidate_intents: list[str]
-    slots: dict[str, Any]
-    missing_slots: list[str]
-    slot_errors: dict[str, str]
-    clarification_attempts: int
-    slot_attempts: int
-    availability_info: Optional[dict[str, Any]]
-    flight_options: list[dict[str, Any]]
-    hotel_options: list[dict[str, Any]]
-    tools_used: list[str]
-    confirmation_reply: Optional[str]
-    booking_status: BookingStatus
-    booking_result: Optional[dict[str, Any]]
-    final_response: Optional[str]
+    intent: NotRequired[Optional[IntentType]]
+    candidate_intents: NotRequired[list[str]]
+    slots: NotRequired[dict[str, Any]]
+    missing_slots: NotRequired[list[str]]
+    slot_errors: NotRequired[dict[str, str]]
+    clarification_attempts: NotRequired[int]
+    slot_attempts: NotRequired[int]
+    availability_info: NotRequired[Optional[dict[str, Any]]]
+    flight_options: NotRequired[list[dict[str, Any]]]
+    hotel_options: NotRequired[list[dict[str, Any]]]
+    tools_used: NotRequired[list[str]]
+    confirmation_reply: NotRequired[Optional[str]]
+    booking_status: NotRequired[BookingStatus]
+    booking_result: NotRequired[Optional[dict[str, Any]]]
+    final_response: NotRequired[Optional[str]]

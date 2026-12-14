@@ -1,60 +1,26 @@
-"""End-to-end LangGraph flow tests using a deterministic scripted analyzer."""
+"""End-to-end create_agent flow tests using a deterministic scripted chat model."""
 
-from collections import deque
+from typing import Any
 
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
 from agent.graph import build_graph, make_initial_state
-from agent.llm import (
-    AVAILABILITY_TOOL_MAP,
-    BOOKING_TOOL_MAP,
-    UTILITY_TOOL_MAP,
-    _select_valid_tool_response,
-    build_tool_call_message,
-    filter_conversational_messages,
-)
-from agent.schemas import ConfirmationDecision, IntentAnalysis, SlotEntry
 
 
-class ScriptedAnalyzer:
-    """Deterministic test double implementing IntentAnalyzer."""
+class ScriptedChatModel(GenericFakeChatModel):
+    """Deterministic BaseChatModel test double supporting bind_tools."""
 
-    def __init__(
-        self,
-        analyses: list[IntentAnalysis],
-        confirmations: list[ConfirmationDecision] | None = None,
-    ) -> None:
-        self._analyses = deque(analyses)
-        self._confirmations = deque(confirmations or [])
+    def bind_tools(self, tools: Any, **kwargs: Any) -> "ScriptedChatModel":
+        return self
 
-    def analyze(
-        self,
-        messages: list[AnyMessage],
-        current_intent: str | None,
-        current_slots: dict,
-    ) -> IntentAnalysis:
-        assert self._analyses, f"Unexpected analyze call with messages={messages}"
-        return self._analyses.popleft()
 
-    def parse_confirmation(self, reply: str, summary: str) -> ConfirmationDecision:
-        if self._confirmations:
-            return self._confirmations.popleft()
-        lower = reply.lower()
-        if "cancel" in lower or "no" == lower.strip():
-            return ConfirmationDecision(action="cancel")
-        if "change" in lower or "edit" in lower:
-            return ConfirmationDecision(action="edit", edit_note=reply)
-        return ConfirmationDecision(action="confirm")
-
-    def plan_availability_check(self, intent: str, slots: dict) -> AIMessage:
-        return build_tool_call_message(intent, slots, AVAILABILITY_TOOL_MAP)
-
-    def plan_booking_call(self, intent: str, slots: dict) -> AIMessage:
-        return build_tool_call_message(intent, slots, BOOKING_TOOL_MAP)
-
-    def plan_utility_call(self, intent: str, slots: dict) -> AIMessage:
-        return build_tool_call_message(intent, slots, UTILITY_TOOL_MAP)
+def _tool_msg(name: str, args: dict[str, Any], call_id: str) -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}],
+    )
 
 
 def _initial_state(text: str) -> dict:
@@ -69,40 +35,64 @@ def _pending_interrupt(graph, config: dict) -> dict:
     return {}
 
 
+def test_graph_built_with_langchain_create_agent() -> None:
+    model = ScriptedChatModel(messages=iter([AIMessage(content="ok")]))
+    graph = build_graph(model=model)
+    assert "model" in graph.nodes
+    assert "tools" in graph.nodes
+
+
 def test_ambiguous_room_disambiguates_to_hotel_booking() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="ambiguous",
-                confidence=0.35,
-                candidate_intents=["hotel_booking", "clinical_appointment"],
-                extracted_slots=[],
-            ),
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.95,
-                extracted_slots=[],
-            ),
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.98,
-                extracted_slots=[
-                    SlotEntry(name="location", value="Mumbai"),
-                    SlotEntry(name="check_in_date", value="2026-12-20"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.99,
-                extracted_slots=[
-                    SlotEntry(name="check_out_date", value="2026-12-22"),
-                    SlotEntry(name="guests", value="2"),
-                    SlotEntry(name="preference", value="Low Price"),
-                ],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "clarify_intent_tool",
+                    {"candidate_intents": ["hotel_booking", "clinical_appointment"]},
+                    "c1",
+                ),
+                _tool_msg(
+                    "request_slots_tool",
+                    {"intent": "hotel_booking", "known_slots": []},
+                    "c2",
+                ),
+                _tool_msg(
+                    "request_slots_tool",
+                    {
+                        "intent": "hotel_booking",
+                        "known_slots": [
+                            {"name": "location", "value": "Mumbai"},
+                            {"name": "check_in_date", "value": "2026-12-20"},
+                        ],
+                    },
+                    "c3",
+                ),
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Mumbai",
+                        "check_in_date": "2026-12-20",
+                        "check_out_date": "2026-12-22",
+                        "guests": 2,
+                        "preference": "Low Price",
+                    },
+                    "c4",
+                ),
+                _tool_msg(
+                    "book_hotel_room_tool",
+                    {
+                        "location": "Mumbai",
+                        "check_in_date": "2026-12-20",
+                        "check_out_date": "2026-12-22",
+                        "guests": 2,
+                        "preference": "Low Price",
+                    },
+                    "c5",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     config = {"configurable": {"thread_id": "test-hotel-1"}}
 
     graph.invoke(_initial_state("Book me a room"), config)
@@ -119,7 +109,11 @@ def test_ambiguous_room_disambiguates_to_hotel_booking() -> None:
     intr3 = _pending_interrupt(graph, config)
     assert intr3["type"] == "slot_filling"
     assert intr3["missing_slots"] == ["check_out_date", "guests", "preference"]
-    assert [c["field"] for c in intr3["tap_controls"]] == ["check_out_date", "guests", "preference"]
+    assert [c["field"] for c in intr3["tap_controls"]] == [
+        "check_out_date",
+        "guests",
+        "preference",
+    ]
 
     graph.invoke(Command(resume="Check out 2026-12-22, 2 guests, Low Price"), config)
     intr_hotel = _pending_interrupt(graph, config)
@@ -140,25 +134,36 @@ def test_ambiguous_room_disambiguates_to_hotel_booking() -> None:
 
 
 def test_ambiguous_room_disambiguates_to_clinical_appointment() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="ambiguous",
-                confidence=0.4,
-                candidate_intents=["hotel_booking", "clinical_appointment"],
-            ),
-            IntentAnalysis(
-                intent="clinical_appointment",
-                confidence=0.92,
-                extracted_slots=[
-                    SlotEntry(name="specialty_or_doctor", value="Dr. Rao (Cardiology)"),
-                    SlotEntry(name="preferred_date", value="2026-12-15"),
-                    SlotEntry(name="patient_name", value="Alex Patel"),
-                ],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "clarify_intent_tool",
+                    {"candidate_intents": ["hotel_booking", "clinical_appointment"]},
+                    "c1",
+                ),
+                _tool_msg(
+                    "find_clinical_slots",
+                    {
+                        "specialty_or_doctor": "Dr. Rao (Cardiology)",
+                        "preferred_date": "2026-12-15",
+                        "patient_name": "Alex Patel",
+                    },
+                    "c2",
+                ),
+                _tool_msg(
+                    "book_clinical_appointment_tool",
+                    {
+                        "specialty_or_doctor": "Dr. Rao (Cardiology)",
+                        "preferred_date": "2026-12-15",
+                        "patient_name": "Alex Patel",
+                    },
+                    "c3",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     config = {"configurable": {"thread_id": "test-clinical-1"}}
 
     graph.invoke(_initial_state("Book me a room"), config)
@@ -178,25 +183,39 @@ def test_ambiguous_room_disambiguates_to_clinical_appointment() -> None:
 
 
 def test_mid_conversation_intent_switch_resets_incompatible_slots() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.9,
-                extracted_slots=[SlotEntry(name="location", value="Pune")],
-            ),
-            IntentAnalysis(
-                intent="clinical_appointment",
-                confidence=0.95,
-                extracted_slots=[
-                    SlotEntry(name="specialty_or_doctor", value="Dr. Mehta"),
-                    SlotEntry(name="preferred_date", value="2026-12-18"),
-                    SlotEntry(name="patient_name", value="Priya Sharma"),
-                ],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "request_slots_tool",
+                    {
+                        "intent": "hotel_booking",
+                        "known_slots": [{"name": "location", "value": "Pune"}],
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "find_clinical_slots",
+                    {
+                        "specialty_or_doctor": "Dr. Mehta",
+                        "preferred_date": "2026-12-18",
+                        "patient_name": "Priya Sharma",
+                    },
+                    "c2",
+                ),
+                _tool_msg(
+                    "book_clinical_appointment_tool",
+                    {
+                        "specialty_or_doctor": "Dr. Mehta",
+                        "preferred_date": "2026-12-18",
+                        "patient_name": "Priya Sharma",
+                    },
+                    "c3",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     config = {"configurable": {"thread_id": "test-switch-1"}}
 
     graph.invoke(_initial_state("Book a hotel room in Pune"), config)
@@ -213,29 +232,58 @@ def test_mid_conversation_intent_switch_resets_incompatible_slots() -> None:
 
 
 def test_edit_and_cancel_at_confirmation() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.95,
-                extracted_slots=[
-                    SlotEntry(name="location", value="Goa"),
-                    SlotEntry(name="check_in_date", value="2026-12-24"),
-                    SlotEntry(name="check_out_date", value="2026-12-26"),
-                    SlotEntry(name="guests", value="2"),
-                    SlotEntry(name="preference", value="High Price"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.98,
-                extracted_slots=[SlotEntry(name="guests", value="4")],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Goa",
+                        "check_in_date": "2026-12-24",
+                        "check_out_date": "2026-12-26",
+                        "guests": 2,
+                        "preference": "High Price",
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "book_hotel_room_tool",
+                    {
+                        "location": "Goa",
+                        "check_in_date": "2026-12-24",
+                        "check_out_date": "2026-12-26",
+                        "guests": 2,
+                        "preference": "High Price",
+                    },
+                    "c2",
+                ),
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Goa",
+                        "check_in_date": "2026-12-24",
+                        "check_out_date": "2026-12-26",
+                        "guests": 4,
+                        "preference": "High Price",
+                    },
+                    "c3",
+                ),
+                _tool_msg(
+                    "book_hotel_room_tool",
+                    {
+                        "location": "Goa",
+                        "check_in_date": "2026-12-24",
+                        "check_out_date": "2026-12-26",
+                        "guests": 4,
+                        "preference": "High Price",
+                    },
+                    "c4",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
 
-    # Edit flow
     cfg_edit = {"configurable": {"thread_id": "test-edit-1"}}
     graph.invoke(_initial_state("Hotel in Goa Dec 24-26 for 2 guests High Price"), cfg_edit)
     assert _pending_interrupt(graph, cfg_edit)["type"] == "hotel_selection"
@@ -255,22 +303,38 @@ def test_edit_and_cancel_at_confirmation() -> None:
 
 
 def test_out_of_scope_and_max_clarification_fallback() -> None:
-    # Out of scope
-    oos_graph = build_graph(
-        analyzer=ScriptedAnalyzer(
-            analyses=[IntentAnalysis(intent="out_of_scope", confidence=0.95)]
+    oos_model = ScriptedChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content=(
+                        "I specialize in booking **hotel rooms**, **clinical appointments**, "
+                        "and **flights**—as well as checking **live weather**. "
+                        "Let me know if you'd like help with any of those!"
+                    )
+                )
+            ]
         )
     )
+    oos_graph = build_graph(model=oos_model)
     res = oos_graph.invoke(
-        _initial_state("What is the weather in Tokyo?"),
+        _initial_state("Write me a poem about cats"),
         {"configurable": {"thread_id": "test-oos"}},
     )
     assert res["booking_status"] == "cancelled"
     assert "hotel rooms" in res["final_response"].lower()
 
-    # Max clarifications (3)
-    ambiguous = IntentAnalysis(intent="ambiguous", confidence=0.2)
-    max_graph = build_graph(analyzer=ScriptedAnalyzer(analyses=[ambiguous] * 4))
+    max_model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg("clarify_intent_tool", {"candidate_intents": []}, "c1"),
+                _tool_msg("clarify_intent_tool", {"candidate_intents": []}, "c2"),
+                _tool_msg("clarify_intent_tool", {"candidate_intents": []}, "c3"),
+                _tool_msg("clarify_intent_tool", {"candidate_intents": []}, "c4"),
+            ]
+        )
+    )
+    max_graph = build_graph(model=max_model)
     cfg = {"configurable": {"thread_id": "test-max-clarify"}}
     max_graph.invoke(_initial_state("book"), cfg)
     max_graph.invoke(Command(resume="room"), cfg)
@@ -281,26 +345,37 @@ def test_out_of_scope_and_max_clarification_fallback() -> None:
 
 
 def test_greeting_then_booking_flow() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(intent="greeting", confidence=0.98),
-            IntentAnalysis(
-                intent="ambiguous",
-                confidence=0.35,
-                candidate_intents=["hotel_booking", "clinical_appointment"],
-            ),
-            IntentAnalysis(
-                intent="clinical_appointment",
-                confidence=0.96,
-                extracted_slots=[
-                    SlotEntry(name="specialty_or_doctor", value="Dermatology"),
-                    SlotEntry(name="preferred_date", value="2026-12-16"),
-                    SlotEntry(name="patient_name", value="Karan Malhotra"),
-                ],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg("greet_user_tool", {}, "c1"),
+                _tool_msg(
+                    "clarify_intent_tool",
+                    {"candidate_intents": ["hotel_booking", "clinical_appointment"]},
+                    "c2",
+                ),
+                _tool_msg(
+                    "find_clinical_slots",
+                    {
+                        "specialty_or_doctor": "Dermatology",
+                        "preferred_date": "2026-12-16",
+                        "patient_name": "Karan Malhotra",
+                    },
+                    "c3",
+                ),
+                _tool_msg(
+                    "book_clinical_appointment_tool",
+                    {
+                        "specialty_or_doctor": "Dermatology",
+                        "preferred_date": "2026-12-16",
+                        "patient_name": "Karan Malhotra",
+                    },
+                    "c4",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-greeting-1"}}
 
     graph.invoke(_initial_state("hi"), cfg)
@@ -325,27 +400,46 @@ def test_greeting_then_booking_flow() -> None:
 
 
 def test_invalid_slot_value_triggers_reprompt() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.95,
-                extracted_slots=[
-                    SlotEntry(name="location", value="Delhi"),
-                    SlotEntry(name="check_in_date", value="2026-12-20"),
-                    SlotEntry(name="check_out_date", value="2026-12-22"),
-                    SlotEntry(name="guests", value="0"),  # invalid: ge=1
-                    SlotEntry(name="preference", value="Popular"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.98,
-                extracted_slots=[SlotEntry(name="guests", value="2 guests")],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Delhi",
+                        "check_in_date": "2026-12-20",
+                        "check_out_date": "2026-12-22",
+                        "guests": 0,
+                        "preference": "Popular",
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Delhi",
+                        "check_in_date": "2026-12-20",
+                        "check_out_date": "2026-12-22",
+                        "guests": 2,
+                        "preference": "Popular",
+                    },
+                    "c2",
+                ),
+                _tool_msg(
+                    "book_hotel_room_tool",
+                    {
+                        "location": "Delhi",
+                        "check_in_date": "2026-12-20",
+                        "check_out_date": "2026-12-22",
+                        "guests": 2,
+                        "preference": "Popular",
+                    },
+                    "c3",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-invalid-slot"}}
 
     graph.invoke(_initial_state("Hotel in Delhi Dec 20-22 for 0 guests"), cfg)
@@ -362,27 +456,46 @@ def test_invalid_slot_value_triggers_reprompt() -> None:
 
 
 def test_hotel_checkout_before_checkin_reprompts() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.95,
-                extracted_slots=[
-                    SlotEntry(name="location", value="Goa"),
-                    SlotEntry(name="check_in_date", value="2026-12-25"),
-                    SlotEntry(name="check_out_date", value="2026-12-20"),
-                    SlotEntry(name="guests", value="2"),
-                    SlotEntry(name="preference", value="Low Price"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.97,
-                extracted_slots=[SlotEntry(name="check_out_date", value="2026-12-28")],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Goa",
+                        "check_in_date": "2026-12-25",
+                        "check_out_date": "2026-12-20",
+                        "guests": 2,
+                        "preference": "Low Price",
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Goa",
+                        "check_in_date": "2026-12-25",
+                        "check_out_date": "2026-12-28",
+                        "guests": 2,
+                        "preference": "Low Price",
+                    },
+                    "c2",
+                ),
+                _tool_msg(
+                    "book_hotel_room_tool",
+                    {
+                        "location": "Goa",
+                        "check_in_date": "2026-12-25",
+                        "check_out_date": "2026-12-28",
+                        "guests": 2,
+                        "preference": "Low Price",
+                    },
+                    "c3",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-date-order"}}
 
     graph.invoke(_initial_state("Hotel in Goa Dec 25 to Dec 20 for 2"), cfg)
@@ -422,29 +535,36 @@ def test_flight_booking_tap_controls_search_and_selection(monkeypatch) -> None:
             return _FakeSearchResp()
 
     monkeypatch.setattr("agent.services.httpx.Client", _FakeClient)
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="flight_booking",
-                confidence=0.95,
-                extracted_slots=[
-                    SlotEntry(name="origin", value="Delhi"),
-                    SlotEntry(name="destination", value="Mumbai"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="flight_booking",
-                confidence=0.98,
-                extracted_slots=[
-                    SlotEntry(name="departure_date", value="2026-12-20"),
-                    SlotEntry(name="cabin_class", value="Economy"),
-                    SlotEntry(name="preference", value="Cheapest"),
-                    SlotEntry(name="passengers", value="2"),
-                ],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "request_slots_tool",
+                    {
+                        "intent": "flight_booking",
+                        "known_slots": [
+                            {"name": "origin", "value": "Delhi"},
+                            {"name": "destination", "value": "Mumbai"},
+                        ],
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "search_flights_tool",
+                    {
+                        "origin": "Delhi",
+                        "destination": "Mumbai",
+                        "departure_date": "2026-12-20",
+                        "cabin_class": "Economy",
+                        "preference": "Cheapest",
+                        "passengers": 2,
+                    },
+                    "c2",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-flight-1"}}
 
     graph.invoke(_initial_state("Book a flight from Delhi to Mumbai"), cfg)
@@ -513,16 +633,10 @@ def test_weather_tool_flow(monkeypatch) -> None:
 
     monkeypatch.setattr("agent.services.httpx.Client", _FakeClient)
 
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="weather",
-                confidence=0.98,
-                extracted_slots=[SlotEntry(name="location", value="Mumbai")],
-            )
-        ]
+    model = ScriptedChatModel(
+        messages=iter([_tool_msg("get_weather_tool", {"location": "Mumbai"}, "c1")])
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     res = graph.invoke(
         _initial_state("What is the weather in Mumbai?"),
         {"configurable": {"thread_id": "test-weather-1"}},
@@ -533,34 +647,20 @@ def test_weather_tool_flow(monkeypatch) -> None:
     assert "29.5°C" in res["final_response"]
 
 
-def test_message_filtering_and_tool_response_guard() -> None:
-    msgs = [
-        HumanMessage(content="Book hotel"),
-        AIMessage(content="", tool_calls=[{"name": "check_hotel_availability", "args": {}, "id": "1"}]),
-        ToolMessage(content='{"available": true}', tool_call_id="1", name="check_hotel_availability"),
-        AIMessage(content="Confirm?"),
-    ]
-    cleaned = filter_conversational_messages(msgs)
-    assert [m.content for m in cleaned] == ["Book hotel", "Confirm?"]
-
-    wrong_tool = AIMessage(content="", tool_calls=[{"name": "wrong_tool", "args": {}, "id": "2"}])
-    repaired = _select_valid_tool_response(
-        wrong_tool,
-        "hotel_booking",
-        {"location": "Delhi", "check_in_date": "2026-12-20", "check_out_date": "2026-12-22", "guests": 2},
-        AVAILABILITY_TOOL_MAP,
-    )
-    assert repaired.tool_calls[0]["name"] == "check_hotel_availability"
-
-
 def test_mid_flow_cancel_intent_routes_to_cancel_booking() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(intent="flight_booking", confidence=0.95),
-            IntentAnalysis(intent="cancel", confidence=0.95),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "request_slots_tool",
+                    {"intent": "flight_booking", "known_slots": []},
+                    "c1",
+                ),
+                _tool_msg("cancel_request_tool", {}, "c2"),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-mid-cancel"}}
 
     graph.invoke(_initial_state("flight"), cfg)
@@ -609,7 +709,7 @@ def test_flight_search_resolves_nearby_airport_and_filters_irrelevant_links(monk
     res = search_web_flights(
         origin="zirakpur",
         destination="delhi",
-        departure_date="2026-12-13",
+        departure_date="2026-12-15",
         cabin_class="Premium Economy",
         preference="Cheapest",
         passengers=1,
@@ -624,8 +724,8 @@ def test_flight_search_resolves_nearby_airport_and_filters_irrelevant_links(monk
     assert all("raipur" not in u.lower() for u in urls)
     assert urls[0].startswith("https://www.google.com/travel/flights?q=")
     assert "Chandigarh" in urls[0] and "Delhi" in urls[0]
-    assert "skyscanner.co.in/transport/flights/ixc/del/261213/" in urls[1]
-    assert "kayak.com/flights/IXC-DEL/2026-12-13/1adults" in urls[2]
+    assert "skyscanner.co.in/transport/flights/ixc/del/261215/" in urls[1]
+    assert "kayak.com/flights/IXC-DEL/2026-12-15/1adults" in urls[2]
 
 
 def test_hotel_search_filters_off_city_links_and_uses_city_deep_links(monkeypatch) -> None:
@@ -668,32 +768,37 @@ def test_hotel_search_filters_off_city_links_and_uses_city_deep_links(monkeypatc
 
 
 def test_partial_slot_validation_catches_past_dates_and_same_airport_route() -> None:
-    # Flight: Zirakpur -> Chandigarh both resolve to Chandigarh (IXC), and past date is rejected immediately
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="flight_booking",
-                confidence=0.95,
-                extracted_slots=[
-                    SlotEntry(name="origin", value="Zirakpur"),
-                    SlotEntry(name="destination", value="Chandigarh"),
-                    SlotEntry(name="departure_date", value="2025-01-10"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="flight_booking",
-                confidence=0.97,
-                extracted_slots=[
-                    SlotEntry(name="destination", value="Delhi"),
-                    SlotEntry(name="departure_date", value="2026-12-20"),
-                    SlotEntry(name="cabin_class", value="Economy"),
-                    SlotEntry(name="preference", value="Cheapest"),
-                    SlotEntry(name="passengers", value="1"),
-                ],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "request_slots_tool",
+                    {
+                        "intent": "flight_booking",
+                        "known_slots": [
+                            {"name": "origin", "value": "Zirakpur"},
+                            {"name": "destination", "value": "Chandigarh"},
+                            {"name": "departure_date", "value": "2025-01-10"},
+                        ],
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "search_flights_tool",
+                    {
+                        "origin": "Zirakpur",
+                        "destination": "Delhi",
+                        "departure_date": "2026-12-20",
+                        "cabin_class": "Economy",
+                        "preference": "Cheapest",
+                        "passengers": 1,
+                    },
+                    "c2",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-same-airport"}}
 
     graph.invoke(_initial_state("Fly from Zirakpur to Chandigarh on 2025-01-10"), cfg)
@@ -712,29 +817,35 @@ def test_partial_slot_validation_catches_past_dates_and_same_airport_route() -> 
 
 
 def test_hotel_tap_controls_checkout_relative_to_checkin_and_selection_cancel_or_switch() -> None:
-    # 1. Check-out tap options adapt to check_in_date and cancel during hotel_selection works
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.96,
-                extracted_slots=[
-                    SlotEntry(name="location", value="Goa"),
-                    SlotEntry(name="check_in_date", value="2026-12-25"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.98,
-                extracted_slots=[
-                    SlotEntry(name="check_out_date", value="2026-12-27"),
-                    SlotEntry(name="guests", value="2"),
-                    SlotEntry(name="preference", value="Popular"),
-                ],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "request_slots_tool",
+                    {
+                        "intent": "hotel_booking",
+                        "known_slots": [
+                            {"name": "location", "value": "Goa"},
+                            {"name": "check_in_date", "value": "2026-12-25"},
+                        ],
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Goa",
+                        "check_in_date": "2026-12-25",
+                        "check_out_date": "2026-12-27",
+                        "guests": 2,
+                        "preference": "Popular",
+                    },
+                    "c2",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-hotel-tap-rel"}}
 
     graph.invoke(_initial_state("Hotel in Goa checking in 2026-12-25"), cfg)
@@ -752,64 +863,90 @@ def test_hotel_tap_controls_checkout_relative_to_checkin_and_selection_cancel_or
     assert res_cancel["booking_status"] == "cancelled"
     assert "cancelled" in res_cancel["final_response"].lower()
 
-    # 2. Numeric selection ("2") and mid-selection intent switch
-    analyzer_switch = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="hotel_booking",
-                confidence=0.96,
-                extracted_slots=[
-                    SlotEntry(name="location", value="Pune"),
-                    SlotEntry(name="check_in_date", value="2026-12-20"),
-                    SlotEntry(name="check_out_date", value="2026-12-22"),
-                    SlotEntry(name="guests", value="1"),
-                    SlotEntry(name="preference", value="Low Price"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="clinical_appointment",
-                confidence=0.97,
-                extracted_slots=[
-                    SlotEntry(name="specialty_or_doctor", value="Dr. Sen"),
-                    SlotEntry(name="preferred_date", value="2026-12-21"),
-                    SlotEntry(name="patient_name", value="Rohan Das"),
-                ],
-            ),
-        ]
+    model2 = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "check_hotel_availability",
+                    {
+                        "location": "Pune",
+                        "check_in_date": "2026-12-20",
+                        "check_out_date": "2026-12-22",
+                        "guests": 1,
+                        "preference": "Low Price",
+                    },
+                    "s1",
+                ),
+                _tool_msg(
+                    "find_clinical_slots",
+                    {
+                        "specialty_or_doctor": "Dr. Sen",
+                        "preferred_date": "2026-12-21",
+                        "patient_name": "Rohan Das",
+                    },
+                    "s2",
+                ),
+                _tool_msg(
+                    "book_clinical_appointment_tool",
+                    {
+                        "specialty_or_doctor": "Dr. Sen",
+                        "preferred_date": "2026-12-21",
+                        "patient_name": "Rohan Das",
+                    },
+                    "s3",
+                ),
+            ]
+        )
     )
-    graph2 = build_graph(analyzer=analyzer_switch)
+    graph2 = build_graph(model=model2)
     cfg2 = {"configurable": {"thread_id": "test-hotel-sel-switch"}}
     graph2.invoke(_initial_state("Hotel in Pune 2026-12-20 to 2026-12-22 1 guest Low Price"), cfg2)
     assert _pending_interrupt(graph2, cfg2)["type"] == "hotel_selection"
 
-    graph2.invoke(Command(resume="Actually book a doctor appointment with Dr. Sen on 2026-12-21 for Rohan Das"), cfg2)
+    graph2.invoke(
+        Command(resume="Actually book a doctor appointment with Dr. Sen on 2026-12-21 for Rohan Das"),
+        cfg2,
+    )
     intr_conf = _pending_interrupt(graph2, cfg2)
     assert intr_conf["type"] == "confirmation"
     assert intr_conf["intent"] == "clinical_appointment"
 
 
 def test_clinical_past_date_reprompts() -> None:
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="clinical_appointment",
-                confidence=0.95,
-                extracted_slots=[
-                    SlotEntry(name="specialty_or_doctor", value="Cardiology"),
-                    SlotEntry(name="preferred_date", value="2025-05-01"),
-                    SlotEntry(name="patient_name", value="Ananya Roy"),
-                ],
-            ),
-            IntentAnalysis(
-                intent="clinical_appointment",
-                confidence=0.98,
-                extracted_slots=[
-                    SlotEntry(name="preferred_date", value="2026-12-20"),
-                ],
-            ),
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "find_clinical_slots",
+                    {
+                        "specialty_or_doctor": "Cardiology",
+                        "preferred_date": "2025-05-01",
+                        "patient_name": "Ananya Roy",
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "find_clinical_slots",
+                    {
+                        "specialty_or_doctor": "Cardiology",
+                        "preferred_date": "2026-12-20",
+                        "patient_name": "Ananya Roy",
+                    },
+                    "c2",
+                ),
+                _tool_msg(
+                    "book_clinical_appointment_tool",
+                    {
+                        "specialty_or_doctor": "Cardiology",
+                        "preferred_date": "2026-12-20",
+                        "patient_name": "Ananya Roy",
+                    },
+                    "c3",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-clinical-past-date"}}
 
     graph.invoke(_initial_state("Cardiology appointment on 2025-05-01 for Ananya Roy"), cfg)
@@ -849,11 +986,24 @@ def test_weather_out_of_range_date_adds_notice(monkeypatch) -> None:
 
         def get(self, url: str, params=None):
             if "geocoding" in url:
-                return _FakeResp({"results": [{"name": "Delhi", "country": "India", "latitude": 28.6, "longitude": 77.2}]})
+                return _FakeResp(
+                    {"results": [{"name": "Delhi", "country": "India", "latitude": 28.6, "longitude": 77.2}]}
+                )
             return _FakeResp(
                 {
-                    "current": {"temperature_2m": 20.0, "apparent_temperature": 19.0, "relative_humidity_2m": 50, "weather_code": 0, "wind_speed_10m": 8.0},
-                    "daily": {"time": ["2026-12-11"], "temperature_2m_max": [23.0], "temperature_2m_min": [11.0], "precipitation_probability_max": [0]},
+                    "current": {
+                        "temperature_2m": 20.0,
+                        "apparent_temperature": 19.0,
+                        "relative_humidity_2m": 50,
+                        "weather_code": 0,
+                        "wind_speed_10m": 8.0,
+                    },
+                    "daily": {
+                        "time": ["2026-12-11"],
+                        "temperature_2m_max": [23.0],
+                        "temperature_2m_min": [11.0],
+                        "precipitation_probability_max": [0],
+                    },
                 }
             )
 
@@ -931,25 +1081,41 @@ def test_clinical_graph_flow_with_disease_and_offline_fallback_links(monkeypatch
 
     monkeypatch.setattr("agent.services.httpx.Client", _OfflineClient)
 
-    analyzer = ScriptedAnalyzer(
-        analyses=[
-            IntentAnalysis(
-                intent="clinical_appointment",
-                confidence=0.96,
-                extracted_slots=[
-                    SlotEntry(name="specialty_or_doctor", value="Cardiology"),
-                    SlotEntry(name="reason", value="chest pain"),
-                    SlotEntry(name="clinic_location", value="Mumbai"),
-                    SlotEntry(name="preferred_date", value="2026-12-22"),
-                    SlotEntry(name="patient_name", value="Asha Verma"),
-                ],
-            )
-        ]
+    model = ScriptedChatModel(
+        messages=iter(
+            [
+                _tool_msg(
+                    "find_clinical_slots",
+                    {
+                        "specialty_or_doctor": "Cardiology",
+                        "reason": "chest pain",
+                        "clinic_location": "Mumbai",
+                        "preferred_date": "2026-12-22",
+                        "patient_name": "Asha Verma",
+                    },
+                    "c1",
+                ),
+                _tool_msg(
+                    "book_clinical_appointment_tool",
+                    {
+                        "specialty_or_doctor": "Cardiology",
+                        "reason": "chest pain",
+                        "clinic_location": "Mumbai",
+                        "preferred_date": "2026-12-22",
+                        "patient_name": "Asha Verma",
+                    },
+                    "c2",
+                ),
+            ]
+        )
     )
-    graph = build_graph(analyzer=analyzer)
+    graph = build_graph(model=model)
     cfg = {"configurable": {"thread_id": "test-clinical-disease"}}
 
-    graph.invoke(_initial_state("Book cardiology for chest pain in Mumbai on 2026-12-22 for Asha Verma"), cfg)
+    graph.invoke(
+        _initial_state("Book cardiology for chest pain in Mumbai on 2026-12-22 for Asha Verma"),
+        cfg,
+    )
     intr = _pending_interrupt(graph, cfg)
     assert intr["type"] == "confirmation"
     assert len(intr["clinical_options"]) == 3

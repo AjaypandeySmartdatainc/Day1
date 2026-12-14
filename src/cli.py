@@ -26,7 +26,7 @@ def main() -> None:
         print(f"Configuration error: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    print("Interactive Booking Agent (Gemini + LangGraph + SQLite)")
+    print("Interactive Booking Agent (Gemini + LangChain create_agent + SQLite)")
     print(f"Database: {db.resolved_path} | User: {args.user_id}")
     print("Type 'quit' or Ctrl+C to exit.\n")
 

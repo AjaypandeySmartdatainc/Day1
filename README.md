@@ -1,8 +1,8 @@
-# Interactive Booking & Utility AI Assistant (LangGraph + Gemini)
+# Interactive Booking & Utility AI Assistant (LangChain `create_agent` + Gemini)
 
-A stateful, multi-turn conversational AI assistant built with **LangGraph**, **Google Gemini** (`langchain-google-genai`), **Pydantic v2**, and **Flask**.
+A stateful, multi-turn conversational AI assistant built with **LangChain (`langchain.agents.create_agent`)**, **LangGraph persistence/interrupts**, **Google Gemini** (`langchain-google-genai`), **Pydantic v2**, and **Flask**.
 
-It resolves ambiguous requests (for example, *"Book me a room"* → **Hotel Room** vs. **Clinical Appointment**), collects and validates required domain slots, supports mid-conversation intent switching, runs availability/weather tools, presents interactive tap-tap controls and option cards, and confirms with the user before executing bookings using LangGraph `interrupt()` and `Command(resume=...)`.
+It resolves ambiguous requests (for example, *"Book me a room"* → **Hotel Room** vs. **Clinical Appointment**), collects and validates required domain slots, supports mid-conversation intent switching, runs availability/weather tools, presents interactive tap-tap controls and option cards, and confirms with the user via middleware before executing bookings using LangGraph `interrupt()` and `Command(resume=...)`.
 
 ---
 
@@ -30,7 +30,7 @@ It resolves ambiguous requests (for example, *"Book me a room"* → **Hotel Room
 - **Confirmation with Edit & Cancel Support**: Before finalizing a booking, the assistant summarizes all collected details and availability notes. Users can **confirm**, **request edits** (returning to intent/slot processing), or **cancel** at any point.
 - **Interactive Tap-Tap Controls & Option Cards**: In the Flask Web UI, missing flight and hotel preferences are surfaced as clickable date/chip selectors, and search results are rendered as interactive flight and hotel cards with external booking links.
 - **Live State Inspector & SQLite Persistence**: All user profiles/preferences, conversation checkpoints, chat messages, search/weather history, and confirmed bookings are persisted in SQLite (`data/booking_agent.db` by default, configurable via `BOOKING_DB_PATH`). The Web UI includes a side panel showing real-time LangGraph state plus saved bookings and recent conversations across reloads.
-- **Deterministic Tool-Call Guard**: Wraps Gemini tool-bound calls with `_select_valid_tool_response` so that if the model fails to emit the exact expected domain tool call, a deterministic `AIMessage` tool call is constructed from the validated slots.
+- **Middleware-Enforced Validation & Human Confirmation**: `SlotValidationMiddleware` validates tool arguments against Pydantic v2 schemas before availability/weather execution, `HotelSelectionMiddleware` pauses for hotel card selection without re-querying search APIs, and `BookingConfirmationMiddleware` gates consequential booking tools behind an explicit confirmation interrupt.
 
 ---
 
@@ -56,67 +56,22 @@ The assistant classifies every turn into one of nine `IntentType` values (`src/a
 
 ---
 
-## Architecture & LangGraph Workflow
+## Architecture & `create_agent` Middleware
 
-The conversation graph is assembled in `build_graph()` (`src/agent/graph.py`) using `StateGraph(AgentState)` and a custom `SqliteCheckpointSaver` (`src/agent/db.py`) backed by `BookingDatabase` (or any custom `BaseCheckpointSaver`).
+The agent graph is assembled in `build_graph()` (`src/agent/graph.py`) using `from langchain.agents import create_agent` with:
 
-```mermaid
-flowchart TD
-    START([START]) --> understand_intent[understand_intent]
-
-    understand_intent -->|greeting| greet_user[greet_user interrupt]
-    greet_user --> understand_intent
-
-    understand_intent -->|ambiguous / low confidence| clarify_intent[clarify_intent interrupt]
-    clarify_intent --> understand_intent
-
-    understand_intent -->|cancel| cancel_booking[cancel_booking]
-    understand_intent -->|out_of_scope / max retries| fallback_response[fallback_response]
-    understand_intent -->|clear domain intent| extract_and_validate_slots[extract_and_validate_slots]
-
-    extract_and_validate_slots -->|missing / invalid slots| ask_for_slots[ask_for_slots interrupt]
-    ask_for_slots --> understand_intent
-    extract_and_validate_slots -->|max slot attempts| fallback_response
-
-    extract_and_validate_slots -->|weather| prepare_utility_call[prepare_utility_call]
-    prepare_utility_call --> utility_tools[ToolNode: utility_tools]
-    utility_tools --> finalize_weather[finalize_weather]
-    finalize_weather --> END([END])
-
-    extract_and_validate_slots -->|booking domain| prepare_availability_check[prepare_availability_check]
-    prepare_availability_check --> availability_tools[ToolNode: availability_tools]
-    availability_tools --> process_availability[process_availability]
-
-    process_availability -->|flight_booking| finalize_flight_search[finalize_flight_search]
-    finalize_flight_search --> END
-
-    process_availability -->|hotel_booking needs selection| select_option[select_option interrupt]
-    select_option --> confirm_booking[confirm_booking interrupt]
-    process_availability -->|clinical / hotel selected| confirm_booking
-
-    confirm_booking --> parse_confirmation[parse_confirmation]
-    parse_confirmation -->|confirm| prepare_booking_call[prepare_booking_call]
-    parse_confirmation -->|edit| understand_intent
-    parse_confirmation -->|cancel| cancel_booking
-
-    prepare_booking_call --> booking_tools[ToolNode: booking_tools]
-    booking_tools --> finalize_booking[finalize_booking]
-    finalize_booking --> END
-
-    cancel_booking --> END
-    fallback_response --> END
-```
-
-### Shared Graph State (`AgentState`)
-
-Persisted per `thread_id` across turns:
-- `messages`: Annotated message history (`add_messages` reducer); `ToolMessage` and empty tool-call `AIMessage` entries are filtered before non-tool Gemini calls via `filter_conversational_messages()`.
-- `intent`, `intent_confidence`, `candidate_intents`: Current domain classification and ambiguity candidates.
-- `slots`, `missing_slots`, `slot_errors`: Collected/validated parameters and validation feedback.
-- `clarification_attempts`, `slot_attempts`: Loop guards (`MAX_CLARIFICATION_ATTEMPTS = 3`, `MAX_SLOT_ATTEMPTS = 6`).
-- `availability_info`, `flight_options`, `hotel_options`: Results from availability/search tools.
-- `tools_used`: Ordered list of executed LangChain tool names.
-- `confirmation_reply`, `booking_status`, `booking_result`, `final_response`: Confirmation tracking and final output (`collecting`, `selecting_flight`, `selecting_hotel`, `awaiting_confirmation`, `confirmed`, `cancelled`, `completed`).
+- **Custom State (`AgentState` in `src/agent/state.py`)**: Extends `langchain.agents.AgentState` with `intent`, `candidate_intents`, `slots`, `missing_slots`, `slot_errors`, `clarification_attempts`, `slot_attempts`, `availability_info`, `flight_options`, `hotel_options`, `tools_used`, `confirmation_reply`, `booking_status`, `booking_result`, and `final_response`.
+- **Interactive & Domain Tools (`src/agent/tools.py`)**:
+  - Interactive tools (`greet_user_tool`, `clarify_intent_tool`, `request_slots_tool`, `cancel_request_tool`)
+  - Availability & utility tools (`check_hotel_availability`, `find_clinical_slots`, `search_flights_tool`, `get_weather_tool`)
+  - Booking tools (`book_hotel_room_tool`, `book_clinical_appointment_tool`, `book_flight_tool`)
+- **Composable `AgentMiddleware` Stack (`src/agent/middleware.py`)**:
+  - `DatabaseSyncMiddleware`: Binds the active `BookingDatabase` context to tool execution and syncs user profiles and thread metadata to SQLite.
+  - `SlotValidationMiddleware`: Enforces Pydantic v2 slot schemas on availability/weather tool calls and triggers `slot_filling` interrupts with `tap_controls` when fields are missing or invalid.
+  - `HotelSelectionMiddleware`: Pauses in `before_model` after `check_hotel_availability` so the user can pick a hotel card without re-running the search.
+  - `BookingConfirmationMiddleware`: Intercepts booking tools in `wrap_tool_call` for explicit human confirmation (`confirm`, `edit`, or `cancel`) before side effects execute.
+  - `CompletionMiddleware`: Short-circuits completed/cancelled turns cleanly and captures plain-text out-of-scope responses.
+- **SQLite Persistence (`src/agent/db.py`)**: Custom `SqliteCheckpointSaver` backed by `BookingDatabase`.
 
 ---
 
@@ -177,13 +132,15 @@ Implemented in `src/web/app.py`, `src/web/templates/index.html`, `src/web/static
 │   ├── agent/
 │   │   ├── __init__.py
 │   │   ├── db.py             # SQLite BookingDatabase store & SqliteCheckpointSaver
-│   │   ├── graph.py          # StateGraph assembly, make_initial_state, get_pending_interrupt
-│   │   ├── llm.py            # IntentAnalyzer protocol, GeminiAnalyzer, tool-call helpers
-│   │   ├── nodes.py          # Graph nodes, tap-control builder, and conditional routers
-│   │   ├── prompts.py        # System prompts for intent/slot extraction and confirmation
-│   │   ├── schemas.py        # Pydantic slot models, IntentAnalysis, DOMAIN_REGISTRY
+│   │   ├── graph.py          # langchain.agents.create_agent assembly & interrupt helpers
+│   │   ├── helpers.py        # Slot validation, tap controls, summaries, SQLite sync
+│   │   ├── llm.py            # Gemini ChatGoogleGenerativeAI factory & confirmation parser
+│   │   ├── middleware.py     # AgentMiddleware stack (DB sync, validation, selection, confirm)
+│   │   ├── prompts.py        # System prompt builder for create_agent and confirmation
+│   │   ├── schemas.py        # Pydantic slot models, SlotEntry, DOMAIN_REGISTRY
 │   │   ├── services.py       # Booking handlers, DuckDuckGo search, Open-Meteo weather
-│   │   └── state.py          # AgentState TypedDict, IntentType, BookingStatus
+│   │   ├── state.py          # AgentState subclassing langchain.agents.AgentState
+│   │   └── tools.py          # Interactive, availability, booking, and weather @tools
 │   └── web/
 │       ├── __init__.py
 │       ├── app.py            # Flask app factory (create_app) and REST API
@@ -261,4 +218,4 @@ Run the automated test suite with `pytest`:
 .venv/bin/pytest -v
 ```
 
-All **28 tests** across `tests/test_booking_agent.py` (20 tests), `tests/test_flask_app.py` (5 tests), and `tests/test_sqlite_persistence.py` (3 tests) use deterministic scripted `IntentAnalyzer` implementations, isolated temporary SQLite databases, and mocked/offline-safe tool paths, so **no Gemini API key is required** to run the test suite.
+All tests across `tests/test_booking_agent.py`, `tests/test_flask_app.py`, and `tests/test_sqlite_persistence.py` use deterministic scripted `BaseChatModel` implementations (`GenericFakeChatModel`), isolated temporary SQLite databases, and mocked/offline-safe tool paths, so **no Gemini API key is required** to run the test suite.
